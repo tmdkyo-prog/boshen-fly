@@ -1,6 +1,7 @@
-/* BoshenFly v2.6 — Autonomous Simulated Betting Expert (波神自主投注專家)
+/* BoshenFly v2.7 — Autonomous Simulated Betting Expert (6-Model + Single/Parlay AI)
  * Syncs with 24/7 Cloud Expert (data/expert_ledger.json) + supports instant on-demand
- * scanning, betting, exact HKJC settlement, self-evolving feedback loop, and OpenRouter AI debrief.
+ * scanning, smart Single vs Multi-Parlay (2x1 / 3x1 / 3x4) decision, leg-by-leg HKJC settlement,
+ * dual-track self-evolving feedback loop, and OpenRouter AI debrief.
  */
 window.BoshenExpert = (function () {
   const E = window.HKJCEngine;
@@ -14,6 +15,14 @@ window.BoshenExpert = (function () {
     HLH: '主隊入球', HLA: '客隊入球', PARLAY: '多串過關',
   };
 
+  const PARLAY_FORMULAS = {
+    2: [{ code: '2x1', label: '2串1', ks: [2], desc: '1注 (2關全過)' }],
+    3: [
+      { code: '3x1', label: '3串1', ks: [3], desc: '1注 (3關全過)' },
+      { code: '3x4', label: '3串4', ks: [2, 3], desc: '4注 (防斷1關)' },
+    ],
+  };
+
   function nowTs() {
     const d = new Date(), p = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -22,8 +31,8 @@ window.BoshenExpert = (function () {
   function defaultLedger() {
     const t = nowTs();
     return {
-      version: '2.6',
-      name: '波神自主投注專家 AI',
+      version: '2.7',
+      name: '波神自主投注專家 AI (6大模型·單注/多串雙軌)',
       updatedAt: t,
       initialBankroll: 10000,
       cash: 10000,
@@ -32,23 +41,36 @@ window.BoshenExpert = (function () {
         minProb: 40.0,
         maxOdds: 3.6,
         kellyScale: 1.0,
+        parlayMinEv: 5.0,
+        parlayMinHitProb: 25.0,
+        parlayScale: 1.0,
         dailyCapPct: 15.0,
         maxPending: 6,
+        maxPendingParlays: 2,
         preferMarkets: ['HDC', 'HIL'],
         avoidLeagues: [],
         marketWeights: { HAD: 1.0, HDC: 1.1, HIL: 1.05, HHA: 1.0, FHA: 0.95 },
         modeLabel: '穩健平衡模式',
       },
-      summaryText: '專家帳戶已啟動（初始本金 HK$10,000），可每 30 分鐘雲端自動巡盤，亦可隨時手動觸發即場揀波落注、自動結算同經驗復盤！',
+      summaryText: '專家已升級至 v2.7（6 大量化模型＋單注／多串智能決策），初始本金 HK$10,000，可每 30 分鐘雲端自動巡盤，亦可隨時手動觸發即場揀波落注、逐關結算同經驗復盤！',
       lessons: [{
         at: t,
         type: 'INIT',
-        title: '🚀 波神自主投注專家正式上線',
-        detail: '初始本金 HK$10,000，採用 1/4 凱利注碼紀律、每日上限 15%，優先揀選低抽水讓球盤 (HDC) 及入球大細 (HIL)，賽後自動按實戰 ROI 動態調整策略。',
+        title: '🚀 波神專家 v2.7 升級（6大模型＋單注/多串雙軌）',
+        detail: '升級至 6 大量化模型，並自動用 2^n 滾雪球 EV 判斷幾時出單注、幾時出 2串1 / 3串4，賽後分開統計單注與多串 ROI 並動態調整規則。',
       }],
       bets: [],
       aiReview: null,
     };
+  }
+
+  function ensureDefaults(obj) {
+    const def = defaultLedger();
+    if (!obj.strategy) obj.strategy = { ...def.strategy };
+    for (const [k, v] of Object.entries(def.strategy)) {
+      if (obj.strategy[k] === undefined) obj.strategy[k] = v;
+    }
+    return obj;
   }
 
   function loadLedger() {
@@ -56,7 +78,7 @@ window.BoshenExpert = (function () {
       const raw = E.readFile(LOCAL_FILE);
       if (raw) {
         const obj = JSON.parse(raw);
-        if (obj && typeof obj.cash === 'number' && Array.isArray(obj.bets)) return obj;
+        if (obj && typeof obj.cash === 'number' && Array.isArray(obj.bets)) return ensureDefaults(obj);
       }
     } catch (_) {}
     return defaultLedger();
@@ -74,7 +96,7 @@ window.BoshenExpert = (function () {
     const cloudHasMore = (cloudLedger.bets.length > local.bets.length) ||
       (String(cloudLedger.updatedAt || '') > String(local.updatedAt || '') && local.bets.length === 0);
     if (force || cloudHasMore) {
-      const merged = { ...cloudLedger, aiReview: local.aiReview || cloudLedger.aiReview || null };
+      const merged = ensureDefaults({ ...cloudLedger, aiReview: local.aiReview || cloudLedger.aiReview || null });
       saveLedger(merged);
       return merged;
     }
@@ -85,6 +107,18 @@ window.BoshenExpert = (function () {
     const fresh = defaultLedger();
     saveLedger(fresh);
     return fresh;
+  }
+
+  function combos(arr, k) {
+    const out = [];
+    function rec(start, cur) {
+      if (cur.length === k) { out.push(cur.slice()); return; }
+      for (let i = start; i <= arr.length - (k - cur.length); i++) {
+        cur.push(arr[i]); rec(i + 1, cur); cur.pop();
+      }
+    }
+    rec(0, []);
+    return out;
   }
 
   function getStats(ledger) {
@@ -101,7 +135,13 @@ window.BoshenExpert = (function () {
     const valid = settled.length - pushes;
     const winRatePct = valid > 0 ? +((wins / valid) * 100).toFixed(1) : 0;
 
-    // Equity curve & market breakdown
+    const singles = settled.filter((b) => b.betType !== 'PARLAY');
+    const parlays = settled.filter((b) => b.betType === 'PARLAY');
+    const sStake = singles.reduce((a, b) => a + b.stake, 0);
+    const sProfit = singles.reduce((a, b) => a + b.profit, 0);
+    const pStake = parlays.reduce((a, b) => a + b.stake, 0);
+    const pProfit = parlays.reduce((a, b) => a + b.profit, 0);
+
     const settledAsc = settled.slice().reverse();
     let run = Number(st.initialBankroll || 10000);
     const equityCurve = [{ label: '起始', y: +run.toFixed(1) }];
@@ -109,7 +149,8 @@ window.BoshenExpert = (function () {
     settledAsc.forEach((b, idx) => {
       run += Number(b.profit || 0);
       equityCurve.push({ label: '#' + (idx + 1), y: +run.toFixed(1) });
-      const mk = MARKET_LABELS[b.marketType] || b.marketType;
+      const mkKey = b.betType === 'PARLAY' ? 'PARLAY' : (b.marketType || 'HAD');
+      const mk = MARKET_LABELS[mkKey] || mkKey;
       if (!byMarketMap[mk]) byMarketMap[mk] = { key: mk, count: 0, wins: 0, pushes: 0, stake: 0, profit: 0 };
       const g = byMarketMap[mk];
       g.count++;
@@ -135,6 +176,8 @@ window.BoshenExpert = (function () {
       winRatePct,
       pendingCount: pending.length,
       settledCount: settled.length,
+      singleStats: { count: singles.length, profit: +sProfit.toFixed(1), roi: sStake > 0 ? +((sProfit / sStake) * 100).toFixed(1) : 0 },
+      parlayStats: { count: parlays.length, profit: +pProfit.toFixed(1), roi: pStake > 0 ? +((pProfit / pStake) * 100).toFixed(1) : 0 },
       equityCurve,
       byMarket,
     };
@@ -151,15 +194,74 @@ window.BoshenExpert = (function () {
   }
 
   function buildBetReflection(b) {
+    if (b.betType === 'PARLAY') {
+      if (b.resultCode === 'WIN') return `多串 ${b.formulaLabel} 成功過關盈利 (+$${b.profit})，滾雪球複利奏效。`;
+      if (b.resultCode === 'HALF_LOSS') return `${b.formulaLabel} 防斷關機制發揮作用收回部分派彩 ($${b.payout})。`;
+      return `多串 ${b.formulaLabel} 斷關失利，納入多串 ROI 追蹤以動態調整門檻。`;
+    }
     const mt = MARKET_LABELS[b.marketType] || b.marketType;
     if (b.resultCode === 'WIN' || b.resultCode === 'HALF_WIN') {
       return (b.vig || 12) <= 7.5
-        ? `低抽水${mt}順利打出，模型機率優勢成功兌現。`
+        ? `低抽水${mt}順利打出，6 模型機率優勢成功兌現。`
         : `${mt}（EV +${b.ev}%）成功跑出，維持凱利紀律。`;
     }
     if (b.resultCode === 'PUSH') return `${mt}走盤退本，零損耗。`;
     if (Number(b.odds || 0) >= 2.8) return `高賠 (${b.odds}倍) 未打出，波動較高，後續留意賠率上限控制。`;
     return `${mt}未能命中，已記錄至盤口／聯賽統計以優化下輪選盤。`;
+  }
+
+  function evalParlayTicket(ledger, bet, srcLabel) {
+    const legs = bet.legs || [];
+    const doneLegs = legs.filter((l) => l.status === 'SETTLED').length;
+    bet.resultLabel = `過關進行中 (${doneLegs}/${legs.length})`;
+
+    let allDead = true;
+    let totalPay = 0;
+    let winLines = 0;
+    for (const k of (bet.ks || [legs.length])) {
+      for (const grp of combos(legs, k)) {
+        const hasLoss = grp.some((l) => l.status === 'SETTLED' && Number(l.factor || 0) === 0);
+        if (!hasLoss) allDead = false;
+        if (grp.every((l) => l.status === 'SETTLED')) {
+          const pay = Number(bet.unitStake) * grp.reduce((m, l) => m * Number(l.factor || 0), 1);
+          totalPay += pay;
+          if (pay > 0.01) winLines++;
+        }
+      }
+    }
+    if (doneLegs < legs.length && !allDead) return false;
+
+    totalPay = +totalPay.toFixed(2);
+    const profit = +(totalPay - Number(bet.stake)).toFixed(2);
+    bet.status = 'SETTLED';
+    bet.payout = totalPay;
+    bet.profit = profit;
+    if (profit > 0.05) { bet.resultCode = 'WIN'; bet.resultLabel = `過關中派 (${winLines}/${bet.totalLines}條)`; }
+    else if (Math.abs(profit) <= 0.05) { bet.resultCode = 'PUSH'; bet.resultLabel = '打和退本'; }
+    else if (totalPay > 0.05) { bet.resultCode = 'HALF_LOSS'; bet.resultLabel = `部分過關 (${winLines}/${bet.totalLines}條)`; }
+    else { bet.resultCode = 'LOSS'; bet.resultLabel = '過關未能命中'; }
+    bet.settledBy = srcLabel;
+    bet.settledAt = nowTs().slice(5);
+    bet.reflection = buildBetReflection(bet);
+    ledger.cash = +(ledger.cash + totalPay).toFixed(2);
+    return true;
+  }
+
+  function lookupScore(item, byId, recentResults) {
+    if (item.marketType !== 'FHA' && byId[item.frontEndId]) {
+      return { hg: byId[item.frontEndId][0], ag: byId[item.frontEndId][1], src: '馬會 CSV' };
+    }
+    if (Array.isArray(recentResults)) {
+      const hit = recentResults.find((ev) => teamMatch(ev.home, item.homeEn) && teamMatch(ev.away, item.awayEn));
+      if (hit) {
+        if (item.marketType === 'FHA') {
+          if (hit.htH != null && hit.htA != null) return { hg: hit.htH, ag: hit.htA, src: '雲端半場賽果' };
+        } else {
+          return { hg: hit.hg, ag: hit.ag, src: '雲端完場賽果' };
+        }
+      }
+    }
+    return null;
   }
 
   function settlePending(ledger, csvRows, recentResults) {
@@ -175,32 +277,34 @@ window.BoshenExpert = (function () {
     const ts = nowTs();
     for (const b of ledger.bets) {
       if (b.status !== 'PENDING') continue;
-      let hg = null, ag = null, src = null;
-      if (b.marketType !== 'FHA' && byId[b.frontEndId]) {
-        [hg, ag] = byId[b.frontEndId];
-        src = '馬會 CSV 自動結算';
-      } else if (Array.isArray(recentResults)) {
-        const hit = recentResults.find((ev) => teamMatch(ev.home, b.homeEn) && teamMatch(ev.away, b.awayEn));
-        if (hit) {
-          if (b.marketType === 'FHA') {
-            if (hit.htH != null && hit.htA != null) { hg = hit.htH; ag = hit.htA; src = '雲端半場賽果結算'; }
-          } else {
-            hg = hit.hg; ag = hit.ag; src = '雲端完場賽果結算';
-          }
+      if (b.betType === 'PARLAY') {
+        let changed = false, lastSrc = '雲端賽果';
+        for (const leg of (b.legs || [])) {
+          if (leg.status === 'SETTLED') continue;
+          const sc = lookupScore(leg, byId, recentResults);
+          if (!sc) continue;
+          const res = S.evaluateLegResult(leg, sc.hg, sc.ag);
+          leg.status = 'SETTLED';
+          leg.scoreStr = `${sc.hg}-${sc.ag}${leg.marketType === 'FHA' ? '半場' : ''}`;
+          leg.factor = res.factor; leg.resultCode = res.code; leg.resultLabel = res.label; leg.settledBy = sc.src;
+          lastSrc = sc.src; changed = true;
         }
+        if (changed && evalParlayTicket(ledger, b, lastSrc + '自動結算')) settledNow.push(b);
+        continue;
       }
-      if (hg == null || ag == null) continue;
 
-      const res = S.evaluateLegResult(b, hg, ag);
+      const sc = lookupScore(b, byId, recentResults);
+      if (!sc) continue;
+      const res = S.evaluateLegResult(b, sc.hg, sc.ag);
       const payout = +(b.stake * res.factor).toFixed(2);
       const profit = +(payout - b.stake).toFixed(2);
       b.status = 'SETTLED';
-      b.scoreStr = `${hg}-${ag}${b.marketType === 'FHA' ? '半場' : ''}`;
+      b.scoreStr = `${sc.hg}-${sc.ag}${b.marketType === 'FHA' ? '半場' : ''}`;
       b.payout = payout;
       b.profit = profit;
       b.resultCode = res.code;
       b.resultLabel = res.label;
-      b.settledBy = src;
+      b.settledBy = sc.src + '自動結算';
       b.settledAt = ts.slice(5);
       b.reflection = buildBetReflection(b);
       ledger.cash = +(ledger.cash + payout).toFixed(2);
@@ -220,21 +324,27 @@ window.BoshenExpert = (function () {
     const pushes = settled.filter((b) => b.resultCode === 'PUSH').length;
     const wr = (wins / Math.max(1, settled.length - pushes)) * 100;
 
+    const singles = settled.filter((b) => b.betType !== 'PARLAY');
+    const parlays = settled.filter((b) => b.betType === 'PARLAY');
+    const sStake = singles.reduce((a, b) => a + b.stake, 0);
+    const sProfit = singles.reduce((a, b) => a + b.profit, 0);
+    const sRoi = sStake > 0 ? (sProfit / sStake) * 100 : 0;
+    const pStake = parlays.reduce((a, b) => a + b.stake, 0);
+    const pProfit = parlays.reduce((a, b) => a + b.profit, 0);
+    const pRoi = pStake > 0 ? (pProfit / pStake) * 100 : 0;
+
     const byM = {}, byL = {};
     let hiN = 0, hiStake = 0, hiProfit = 0;
-    for (const b of settled) {
+    for (const b of singles) {
       const mt = b.marketType;
       if (!byM[mt]) byM[mt] = { n: 0, w: 0, stake: 0, profit: 0 };
       byM[mt].n++;
       if (b.resultCode === 'WIN' || b.resultCode === 'HALF_WIN') byM[mt].w++;
       byM[mt].stake += b.stake;
       byM[mt].profit += b.profit;
-
       if (b.tournament) {
         if (!byL[b.tournament]) byL[b.tournament] = { n: 0, stake: 0, profit: 0 };
-        byL[b.tournament].n++;
-        byL[b.tournament].stake += b.stake;
-        byL[b.tournament].profit += b.profit;
+        byL[b.tournament].n++; byL[b.tournament].stake += b.stake; byL[b.tournament].profit += b.profit;
       }
       if (Number(b.odds || 0) >= 2.8) { hiN++; hiStake += b.stake; hiProfit += b.profit; }
     }
@@ -254,9 +364,21 @@ window.BoshenExpert = (function () {
       strat.minEv = Math.max(2.2, +(Number(strat.minEv || 2.5) - 0.2).toFixed(1));
       strat.kellyScale = Math.min(1.15, +(Number(strat.kellyScale || 1.0) + 0.1).toFixed(2));
       strat.modeLabel = '強勢順風模式';
-      changes.push(`近 ${recent.length} 注回報 +${rRoi.toFixed(1)}%，保持順風節奏 (${strat.kellyScale}x)`);
+      changes.push(`近 ${recent.length} 注回報 +${rRoi.toFixed(1)}%，維持順風節奏 (${strat.kellyScale}x)`);
     } else {
       strat.modeLabel = '穩健平衡模式';
+    }
+
+    if (parlays.length >= 3) {
+      if (pRoi <= -20) {
+        strat.parlayMinEv = Math.min(9.0, +(Number(strat.parlayMinEv || 5.0) + 1.0).toFixed(1));
+        strat.parlayScale = Math.max(0.50, +(Number(strat.parlayScale || 1.0) - 0.20).toFixed(2));
+        changes.push(`多串近期 ROI ${pRoi.toFixed(1)}%，收緊多串門檻至 EV ≥ +${strat.parlayMinEv}%`);
+      } else if (pRoi >= 12) {
+        strat.parlayMinEv = Math.max(4.5, +(Number(strat.parlayMinEv || 5.0) - 0.5).toFixed(1));
+        strat.parlayScale = Math.min(1.15, +(Number(strat.parlayScale || 1.0) + 0.10).toFixed(2));
+        changes.push(`多串 ROI +${pRoi.toFixed(1)}%，保持滾雪球出擊`);
+      }
     }
 
     const mw = strat.marketWeights || {};
@@ -274,18 +396,17 @@ window.BoshenExpert = (function () {
 
     if (hiN >= 3 && hiStake > 0 && (hiProfit / hiStake) * 100 <= -20 && strat.maxOdds > 2.9) {
       strat.maxOdds = 2.9;
-      changes.push('高賠選項 (≥2.8) 虧損偏大，已自動收緊賠率上限至 2.90');
+      changes.push('高賠 (≥2.8) 虧損偏大，收緊賠率上限至 2.90');
     }
 
     const avoid = Object.entries(byL)
       .filter(([, g]) => g.n >= 4 && g.stake > 0 && (g.profit / g.stake) * 100 <= -25)
       .map(([lg]) => lg);
     strat.avoidLeagues = avoid.slice(0, 6);
-    if (avoid.length) changes.push(`暫避弱勢聯賽：${avoid.slice(0, 3).join('、')}`);
 
     ledger.summaryText =
       `累計已結算 ${settled.length} 注，勝率 ${wr.toFixed(1)}%，總盈虧 ${totProfit >= 0 ? '+' : ''}HK$${totProfit.toFixed(1)}（ROI ${roi >= 0 ? '+' : ''}${roi.toFixed(1)}%）。` +
-      `目前處於【${strat.modeLabel}】（EV ≥ +${strat.minEv}%、賠率 ≤ ${strat.maxOdds}、注碼 ${strat.kellyScale}x）。`;
+      `單注 ${singles.length}注 (ROI ${sRoi >= 0 ? '+' : ''}${sRoi.toFixed(1)}%)｜多串 ${parlays.length}注 (ROI ${pRoi >= 0 ? '+' : ''}${pRoi.toFixed(1)}%)。目前【${strat.modeLabel}】。`;
 
     if (settledNow.length) {
       const pnl = settledNow.reduce((a, b) => a + b.profit, 0);
@@ -295,64 +416,20 @@ window.BoshenExpert = (function () {
         type: pnl >= 0 ? 'WIN' : 'ADJUST',
         title: `${pnl >= 0 ? '📈 順風復盤' : '🛡️ 逆風檢討'} · 結算 ${settledNow.length} 注 (${pnl >= 0 ? '+' : ''}$${pnl.toFixed(0)})`,
         detail: `本次結算 ${settledNow.length} 注（中 ${wNow} 注，盈虧 ${pnl >= 0 ? '+' : ''}HK$${pnl.toFixed(1)}）。` +
-          (changes.length ? '策略反饋調整：' + changes.join('；') + '。' : '各盤口表現平穩，維持現有紀律。'),
+          (changes.length ? '策略反饋調整：' + changes.join('；') + '。' : '單注及多串均在預期波動內，維持紀律。'),
       });
       ledger.lessons = ledger.lessons.slice(0, 30);
     }
   }
 
-  function runAutoCycle(matches, csvRows, recentResults, maxNewBets = 3) {
-    const ledger = loadLedger();
-    const settledNow = settlePending(ledger, csvRows, recentResults);
-    reflectAndEvolve(ledger, settledNow);
+  function evalBestParlay(pool, strat, equity, cash, remCap) {
+    if (pool.length < 2) return null;
+    const topPool = pool.slice(0, 3);
+    let bestOpt = null, bestSc = -1e9;
 
-    const strat = ledger.strategy;
-    const pending = ledger.bets.filter((b) => b.status === 'PENDING');
-    const todayPrefix = nowTs().slice(0, 10);
-    let todayStake = ledger.bets
-      .filter((b) => String(b.placedAt || '').startsWith(todayPrefix))
-      .reduce((a, b) => a + Number(b.stake || 0), 0);
-    const equity = ledger.cash + pending.reduce((a, b) => a + Number(b.stake || 0), 0);
-    const dailyCap = Math.max(200, (equity * Number(strat.dailyCapPct || 15)) / 100);
-    const existingIds = new Set(ledger.bets.filter((b) => b.status === 'PENDING' || String(b.placedAt || '').startsWith(todayPrefix)).map((b) => b.frontEndId));
-    const avoidLeagues = new Set(strat.avoidLeagues || []);
-    const mw = strat.marketWeights || {};
-
-    const picks = [];
-    for (const m of (matches || [])) {
-      if (existingIds.has(m.id) || avoidLeagues.has(m.tournament)) continue;
-      const pool = (m.allCandidates || m.candidates || []).filter((c) =>
-        c && c.eligible !== false &&
-        c.odds >= 1.40 && c.odds <= Number(strat.maxOdds || 3.6) &&
-        c.prob >= Number(strat.minProb || 40) &&
-        c.ev >= Number(strat.minEv || 2.5) && c.ev <= 16.0
-      );
-      let bestC = null, bestSc = -1e9;
-      for (const c of pool) {
-        const wM = Number(mw[c.marketType] || 1.0);
-        const vigBonus = Math.max(0, (13 - (c.marketVig || 10)) * 0.12);
-        const sc = (c.ev * Math.sqrt(c.prob / 100) + vigBonus) * wM;
-        if (sc > bestSc) { bestSc = sc; bestC = c; }
-      }
-      if (bestC) picks.push({ sc: bestSc, m, c: bestC });
-    }
-
-    picks.sort((a, b) => b.sc - a.sc);
-    let placedNow = 0;
-    for (const { m, c } of picks.slice(0, maxNewBets)) {
-      if (pending.length + placedNow >= Number(strat.maxPending || 6)) break;
-      const minReq = c.marketType === 'HDC' ? HDC_MIN : 10;
-      const kPct = Math.min(4.0, Math.max(0.8, Number(c.kelly || 1.0) * Number(strat.kellyScale || 1.0)));
-      let stake = Math.max(minReq, Math.round(((equity * kPct) / 100) / 10) * 10);
-      const remCap = dailyCap - todayStake;
-      if (stake > ledger.cash || stake > remCap) {
-        if (minReq <= ledger.cash && minReq <= remCap) stake = minReq;
-        else continue;
-      }
-
-      ledger.bets.unshift({
-        betId: 'EXP_' + Date.now() + '_' + placedNow,
-        placedAt: nowTs(),
+    for (let n = 2; n <= topPool.length; n++) {
+      const sub = topPool.slice(0, n);
+      const legs = sub.map(({ m, c }) => ({
         frontEndId: m.id,
         tournament: m.tournament,
         kickoff: m.kickoff,
@@ -368,29 +445,177 @@ window.BoshenExpert = (function () {
         prob: Number(c.prob),
         ev: Number(c.ev),
         vig: Number(c.marketVig || 10),
-        stake,
-        reason: `【${strat.modeLabel}】模型勝率 ${c.prob}% · EV +${c.ev}% · 抽水 ${c.marketVig || 10}%`,
         status: 'PENDING',
-        resultCode: null,
-        resultLabel: '待開賽 / 進行中',
         scoreStr: null,
-        payout: 0,
-        profit: 0,
+        factor: null,
+        resultCode: null,
+        resultLabel: '待完場',
         settledBy: null,
-        settledAt: null,
-        reflection: null,
+      }));
+      const hasHdc = legs.some((l) => l.marketType === 'HDC');
+      const pArr = legs.map((l) => Math.max(0.05, Math.min(0.95, l.prob / 100)));
+      const mArr = legs.map((l, i) => (1 + l.ev / 100) / pArr[i]);
+
+      for (const f of (PARLAY_FORMULAS[n] || [])) {
+        const allCombos = f.ks.flatMap((k) => combos(legs.map((_, i) => i), k));
+        const totalLines = allCombos.length;
+        const minUnit = hasHdc ? Math.max(10, Math.ceil(HDC_MIN / totalLines / 10) * 10) : 10;
+        const minTotal = minUnit * totalLines;
+        if (minTotal > cash || minTotal > remCap) continue;
+
+        let expRatio = 0, hitAny = 0, kellyG = 0;
+        for (let mask = 0; mask < (1 << n); mask++) {
+          let pm = 1;
+          for (let i = 0; i < n; i++) pm *= (mask & (1 << i)) ? pArr[i] : (1 - pArr[i]);
+          let sumM = 0;
+          for (const grp of allCombos) {
+            let prod = 1;
+            for (const idx of grp) {
+              if (mask & (1 << idx)) prod *= mArr[idx];
+              else { prod = 0; break; }
+            }
+            sumM += prod;
+          }
+          const rMult = sumM / totalLines;
+          expRatio += pm * rMult;
+          if (rMult > 0.0001) hitAny += pm;
+          kellyG += pm * Math.log(Math.max(0.01, 1 + 0.04 * (rMult - 1)));
+        }
+
+        const snowEv = +((expRatio - 1) * 100).toFixed(2);
+        const hitPct = +(hitAny * 100).toFixed(1);
+        if (snowEv < Number(strat.parlayMinEv || 5.0) || hitPct < Number(strat.parlayMinHitProb || 25.0)) continue;
+
+        const sc = kellyG * 12000 + 0.14 * snowEv + 0.05 * hitPct;
+        if (sc > bestSc) {
+          const targetTot = Math.max(minTotal, Math.round((equity * 0.018 * Number(strat.parlayScale || 1.0)) / 10) * 10);
+          let unit = Math.max(minUnit, Math.round((targetTot / totalLines) / 10) * 10);
+          while (unit * totalLines > Math.min(cash, remCap) && unit > minUnit) unit -= 10;
+          const stake = unit * totalLines;
+          if (stake > Math.min(cash, remCap)) continue;
+          const potPay = allCombos.reduce((s, grp) => s + unit * grp.reduce((m, idx) => m * legs[idx].odds, 1), 0);
+          bestSc = sc;
+          bestOpt = {
+            formulaCode: f.code, formulaLabel: f.label, formulaDesc: f.desc, ks: f.ks,
+            totalLines, unitStake: unit, stake, hasHdc,
+            potentialPayout: +potPay.toFixed(1), snowballEvPct: snowEv, hitAnyProbPct: hitPct, legs,
+          };
+        }
+      }
+    }
+    return bestOpt;
+  }
+
+  function runAutoCycle(matches, csvRows, recentResults) {
+    const ledger = loadLedger();
+    const settledNow = settlePending(ledger, csvRows, recentResults);
+    reflectAndEvolve(ledger, settledNow);
+
+    const strat = ledger.strategy;
+    const pending = ledger.bets.filter((b) => b.status === 'PENDING');
+    const todayPrefix = nowTs().slice(0, 10);
+    let todayStake = ledger.bets
+      .filter((b) => String(b.placedAt || '').startsWith(todayPrefix))
+      .reduce((a, b) => a + Number(b.stake || 0), 0);
+    const equity = ledger.cash + pending.reduce((a, b) => a + Number(b.stake || 0), 0);
+    const dailyCap = Math.max(200, (equity * Number(strat.dailyCapPct || 15)) / 100);
+
+    const existingIds = new Set();
+    for (const b of ledger.bets) {
+      if (b.status === 'PENDING' || String(b.placedAt || '').startsWith(todayPrefix)) {
+        if (b.betType === 'PARLAY') (b.legs || []).forEach((l) => existingIds.add(l.frontEndId));
+        else existingIds.add(b.frontEndId);
+      }
+    }
+    const avoidLeagues = new Set(strat.avoidLeagues || []);
+    const mw = strat.marketWeights || {};
+
+    const singlePicks = [];
+    const parlayPool = [];
+    for (const m of (matches || [])) {
+      if (existingIds.has(m.id) || avoidLeagues.has(m.tournament)) continue;
+      const pool = (m.allCandidates || m.candidates || []).filter((c) => c && c.eligible !== false);
+      let bestS = null, bestSSc = -1e9;
+      let bestP = null, bestPSc = -1e9;
+      for (const c of pool) {
+        const wM = Number(mw[c.marketType] || 1.0);
+        const vigBonus = Math.max(0, (13 - (c.marketVig || 10)) * 0.12);
+        const sc = (c.ev * Math.sqrt(c.prob / 100) + vigBonus) * wM;
+        if (c.odds >= 1.40 && c.odds <= Number(strat.maxOdds || 3.6) && c.prob >= Number(strat.minProb || 40) && c.ev >= Number(strat.minEv || 2.5) && c.ev <= 16.0) {
+          if (sc > bestSSc) { bestSSc = sc; bestS = c; }
+        }
+        if (c.odds >= 1.40 && c.odds <= Math.min(3.20, Number(strat.maxOdds || 3.6)) && c.prob >= 44 && c.ev >= Math.max(2.0, Number(strat.minEv || 2.5) - 0.3) && c.ev <= 16.0 && (m.consensus || 60) >= 55) {
+          if (sc > bestPSc) { bestPSc = sc; bestP = c; }
+        }
+      }
+      if (bestS) singlePicks.push({ sc: bestSSc, m, c: bestS });
+      if (bestP) parlayPool.push({ sc: bestPSc, m, c: bestP });
+    }
+
+    singlePicks.sort((a, b) => b.sc - a.sc);
+    parlayPool.sort((a, b) => b.sc - a.sc);
+
+    let placedSingles = 0, placedParlays = 0;
+
+    // Track A: Top Single
+    for (const { m, c } of singlePicks.slice(0, 1)) {
+      if (pending.length + placedSingles >= Number(strat.maxPending || 6)) break;
+      const minReq = c.marketType === 'HDC' ? HDC_MIN : 10;
+      const kPct = Math.min(4.0, Math.max(0.8, Number(c.kelly || 1.0) * Number(strat.kellyScale || 1.0)));
+      let stake = Math.max(minReq, Math.round(((equity * kPct) / 100) / 10) * 10);
+      const remCap = dailyCap - todayStake;
+      if (stake > ledger.cash || stake > remCap) {
+        if (minReq <= ledger.cash && minReq <= remCap) stake = minReq;
+        else continue;
+      }
+      ledger.bets.unshift({
+        betId: 'EXP_' + Date.now() + '_S',
+        betType: 'SINGLE',
+        placedAt: nowTs(),
+        frontEndId: m.id, tournament: m.tournament, kickoff: m.kickoff,
+        home: m.home, away: m.away,
+        homeEn: (m.hp && m.hp.en) || m.home, awayEn: (m.ap && m.ap.en) || m.away,
+        marketType: c.marketType, side: c.side, line: Number(c.line || 0),
+        sel: c.sel, odds: Number(c.odds), prob: Number(c.prob), ev: Number(c.ev), vig: Number(c.marketVig || 10),
+        stake,
+        reason: `【單注重心·6模型 ${m.agree}/6】勝率 ${c.prob}% · EV +${c.ev}% · 抽水 ${c.marketVig || 10}%`,
+        status: 'PENDING', resultCode: null, resultLabel: '待開賽 / 進行中',
+        scoreStr: null, payout: 0, profit: 0, settledBy: null, settledAt: null, reflection: null,
       });
       ledger.cash = +(ledger.cash - stake).toFixed(2);
       todayStake += stake;
-      placedNow++;
+      placedSingles++;
     }
 
-    if (placedNow > 0) {
+    // Track B: Dynamic Multi-Parlay (2x1 / 3x1 / 3x4) if >= 2 independent +EV legs qualify
+    const pendParlays = ledger.bets.filter((b) => b.status === 'PENDING' && b.betType === 'PARLAY').length;
+    if (pendParlays < Number(strat.maxPendingParlays || 2) && (pending.length + placedSingles) < Number(strat.maxPending || 6)) {
+      const pOpt = evalBestParlay(parlayPool, strat, equity, ledger.cash, dailyCap - todayStake);
+      if (pOpt) {
+        ledger.bets.unshift({
+          betId: 'EXPP_' + Date.now(),
+          betType: 'PARLAY',
+          placedAt: nowTs(),
+          ...pOpt,
+          reason: `【多串滾雪球·${pOpt.formulaLabel}】${pOpt.legs.length}場獨立+EV合體，滾雪球 EV +${pOpt.snowballEvPct}% · 有派彩率 ${pOpt.hitAnyProbPct}%`,
+          status: 'PENDING', resultCode: null, resultLabel: `過關進行中 (0/${pOpt.legs.length})`,
+          payout: 0, profit: 0, settledBy: null, settledAt: null, reflection: null,
+        });
+        ledger.cash = +(ledger.cash - pOpt.stake).toFixed(2);
+        placedParlays++;
+      }
+    }
+
+    const totalPlaced = placedSingles + placedParlays;
+    if (totalPlaced > 0) {
+      const modeDesc = placedParlays > 0 && placedSingles > 0
+        ? `單注 ${placedSingles} 場 ＋ 多串 ${placedParlays} 條`
+        : (placedParlays > 0 ? `多串 ${placedParlays} 條` : `單注 ${placedSingles} 場（今日未見達標多串，寧缺毋濫）`);
       ledger.lessons.unshift({
         at: nowTs(),
         type: 'BET',
-        title: `🎯 專家巡盤出擊 · 自動落注 ${placedNow} 場`,
-        detail: `按目前【${strat.modeLabel}】（EV ≥ +${strat.minEv}%、賠率 ≤ ${strat.maxOdds}）嚴選 ${placedNow} 場低抽水價值盤，總投入 HK$${ledger.bets.slice(0, placedNow).reduce((a, b) => a + b.stake, 0).toLocaleString()}。`,
+        title: `🎯 專家巡盤出擊 · ${modeDesc}`,
+        detail: `經 6 大量化模型掃描，按【${strat.modeLabel}】決定出擊：${modeDesc}。`,
       });
       ledger.lessons = ledger.lessons.slice(0, 30);
     }
@@ -398,32 +623,42 @@ window.BoshenExpert = (function () {
     ledger.bets = ledger.bets.slice(0, 120);
     ledger.updatedAt = nowTs();
     saveLedger(ledger);
-    return { ledger, settledCount: settledNow.length, placedCount: placedNow };
+    return { ledger, settledCount: settledNow.length, placedCount: totalPlaced, placedSingles, placedParlays };
   }
 
-  function manualSettleExpertBet(betId, hg, ag) {
+  function manualSettleExpertBet(betId, hg, ag, legIdx = null) {
     const ledger = loadLedger();
     const b = ledger.bets.find((x) => x.betId === betId && x.status === 'PENDING');
     if (!b) throw new Error('找不到未結算嘅專家注單');
     const h = parseInt(hg, 10), a = parseInt(ag, 10);
     if (!isFinite(h) || !isFinite(a) || h < 0 || a < 0) throw new Error('請輸入有效比數');
+
+    if (b.betType === 'PARLAY') {
+      const leg = (b.legs || [])[legIdx];
+      if (!leg) throw new Error('找不到指定關口');
+      const res = S.evaluateLegResult(leg, h, a);
+      leg.status = 'SETTLED'; leg.scoreStr = `${h}-${a}`;
+      leg.factor = res.factor; leg.resultCode = res.code; leg.resultLabel = res.label; leg.settledBy = '手動錄入';
+      const settledWhole = evalParlayTicket(ledger, b, '手動錄入賽果');
+      if (settledWhole) reflectAndEvolve(ledger, [b]);
+      ledger.updatedAt = nowTs();
+      saveLedger(ledger);
+      return { ledger, bet: b, leg, settledWhole };
+    }
+
     const res = S.evaluateLegResult(b, h, a);
     const payout = +(b.stake * res.factor).toFixed(2);
     const profit = +(payout - b.stake).toFixed(2);
-    b.status = 'SETTLED';
-    b.scoreStr = `${h}-${a}`;
-    b.payout = payout;
-    b.profit = profit;
-    b.resultCode = res.code;
-    b.resultLabel = res.label;
-    b.settledBy = '手動錄入賽果';
-    b.settledAt = nowTs().slice(5);
+    b.status = 'SETTLED'; b.scoreStr = `${h}-${a}`;
+    b.payout = payout; b.profit = profit;
+    b.resultCode = res.code; b.resultLabel = res.label;
+    b.settledBy = '手動錄入賽果'; b.settledAt = nowTs().slice(5);
     b.reflection = buildBetReflection(b);
     ledger.cash = +(ledger.cash + payout).toFixed(2);
     reflectAndEvolve(ledger, [b]);
     ledger.updatedAt = nowTs();
     saveLedger(ledger);
-    return { ledger, bet: b };
+    return { ledger, bet: b, settledWhole: true };
   }
 
   async function generateAiDebrief(apiKey) {
@@ -431,26 +666,19 @@ window.BoshenExpert = (function () {
     if (E.getQuotaState().used >= 40) return { ok: false, error: '今日免費 AI 安全額度已達上限 (40/50)。' };
     const ledger = loadLedger();
     const st = getStats(ledger);
-    const recentBets = ledger.bets.slice(0, 12).map((b) => ({
-      match: `${b.home} vs ${b.away}`,
-      league: b.tournament,
-      sel: b.sel,
-      odds: b.odds,
-      ev: b.ev,
-      stake: b.stake,
-      status: b.status,
-      result: b.resultLabel,
-      profit: b.profit,
-    }));
+    const recentBets = ledger.bets.slice(0, 12).map((b) => (b.betType === 'PARLAY'
+      ? { type: 'PARLAY', formula: b.formulaLabel, legs: b.legs.length, stake: b.stake, status: b.status, result: b.resultLabel, profit: b.profit }
+      : { type: 'SINGLE', match: `${b.home} vs ${b.away}`, league: b.tournament, sel: b.sel, odds: b.odds, ev: b.ev, stake: b.stake, status: b.status, result: b.resultLabel, profit: b.profit }
+    ));
 
     const prompt =
-      '你是香港賽馬會足球量化首席風控官，請針對「波神自主投注專家」嘅實戰帳本做深度復盤總結，用香港繁體中文只輸出純JSON物件（不要markdown）：\n' +
+      '你是香港賽馬會足球量化首席風控官，請針對「波神自主投注專家 (6大模型·單注/多串雙軌)」嘅實戰帳本做深度復盤總結，用香港繁體中文只輸出純JSON物件（不要markdown）：\n' +
       'JSON 必須包含 4 個字串欄位：\n' +
       '1. headline (12-22字復盤標題)\n' +
-      '2. strengths (40-75字做得最好嘅盤口、抽水或紀律亮點)\n' +
-      '3. weaknesses (40-75字主要失分點、風險隱患或未結算倉位提醒)\n' +
-      '4. next_action (40-75字下一階段具體調整建議，例如 EV 門檻、注碼或主打盤口)\n' +
-      '專家帳本數據：\n' + JSON.stringify({ stats: { equity: st.equity, netProfit: st.netProfit, roiPct: st.roiPct, winRatePct: st.winRatePct, settledCount: st.settledCount, pendingCount: st.pendingCount }, strategy: ledger.strategy, byMarket: st.byMarket, recentBets });
+      '2. strengths (40-75字單注／多串／盤口抽水亮點)\n' +
+      '3. weaknesses (40-75字主要失分點或倉位風險提醒)\n' +
+      '4. next_action (40-75字下一階段具體調整建議，講明單注定多串為主)\n' +
+      '專家帳本數據：\n' + JSON.stringify({ stats: { equity: st.equity, netProfit: st.netProfit, roiPct: st.roiPct, winRatePct: st.winRatePct, singleStats: st.singleStats, parlayStats: st.parlayStats }, strategy: ledger.strategy, byMarket: st.byMarket, recentBets });
 
     const customModel = E.getPref('openrouter_model', '').trim();
     const model = customModel || 'nvidia/nemotron-3.5-lightning:free';
@@ -458,7 +686,7 @@ window.BoshenExpert = (function () {
       'Content-Type': 'application/json',
       'Authorization': 'Bearer ' + apiKey,
       'HTTP-Referer': 'https://boshen-fly.app',
-      'X-Title': 'BoshenFly Expert Debrief v2.6',
+      'X-Title': 'BoshenFly Expert Debrief v2.7',
     }, JSON.stringify({
       model,
       models: [model, 'nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-26b-a4b-it:free'],

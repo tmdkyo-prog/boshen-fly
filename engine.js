@@ -325,6 +325,53 @@ window.HKJCEngine = (function () {
     return ex.map((v) => v / es);
   }
 
+  // Model 5: Cross-Market Low-Vig AH/OU Skellam Inverse Model (derives 1X2 purely from sharp HDC + HIL)
+  function predictAhOuSkellam(shin, hdcLine, hdcShin, hilLine, hilShin) {
+    if (hdcLine === null || !hdcShin) return shin.slice();
+    // Solve implied total goals from HIL line & Over prob
+    const totalG = Math.max(1.35, Math.min(4.6, hilLine + (hilShin[0] - 0.5) * 1.15));
+    // Solve implied goal difference (Home - Away) from HDC line & Home cover prob
+    // Note: hdcLine < 0 means Home gives goals, so expected diff ~ -hdcLine + oddsTilt
+    const diffG = Math.max(-2.6, Math.min(2.6, -hdcLine + (hdcShin[0] - 0.5) * 0.85));
+    const muH = Math.max(0.30, Math.min(3.8, (totalG + diffG) / 2));
+    const muA = Math.max(0.30, Math.min(3.8, (totalG - diffG) / 2));
+    const mat = buildDcMatrix(muH, muA, -0.09);
+    let pH = 0, pD = 0, pA = 0;
+    for (let i = 0; i <= MAX_GOALS; i++) {
+      for (let j = 0; j <= MAX_GOALS; j++) {
+        if (i > j) pH += mat[i][j];
+        else if (i === j) pD += mat[i][j];
+        else pA += mat[i][j];
+      }
+    }
+    const s = Math.max(1e-6, pH + pD + pA);
+    return [pH / s, pD / s, pA / s];
+  }
+
+  // Model 6: Bayesian Smart-Money Steam & Attack/Defense Mismatch Momentum Model
+  function predictSteamMomentum(shin, deltaH, deltaA, hp, ap, bothReal) {
+    const eps = 1e-4;
+    // Smart money log-odds shift from pre-match steam (amplifies genuine sharp moves)
+    const steamShiftH = Math.max(-0.22, Math.min(0.22, (deltaH || 0) * 0.045));
+    const steamShiftA = Math.max(-0.22, Math.min(0.22, (deltaA || 0) * 0.045));
+    // Attack vs opponent defense mismatch + rest fatigue edge
+    let mismatchH = 0, mismatchA = 0;
+    if (bothReal) {
+      const attEdgeH = (hp.xg5 - 1.35) + (ap.xga5 - 1.35);
+      const attEdgeA = (ap.xg5 - 1.35) + (hp.xga5 - 1.35);
+      const restEdge = Math.max(-4, Math.min(4, (hp.rest || 6) - (ap.rest || 6))) * 0.015;
+      mismatchH = Math.max(-0.18, Math.min(0.18, (attEdgeH - attEdgeA) * 0.12 + restEdge));
+      mismatchA = -mismatchH;
+    }
+    const raw = [
+      Math.max(eps, shin[0]) * Math.exp(steamShiftH + mismatchH),
+      Math.max(eps, shin[1]) * Math.exp(-0.25 * Math.abs(steamShiftH - steamShiftA)),
+      Math.max(eps, shin[2]) * Math.exp(steamShiftA + mismatchA),
+    ];
+    const s = raw[0] + raw[1] + raw[2];
+    return [raw[0] / s, raw[1] / s, raw[2] / s];
+  }
+
   function kellyPct(p, o) {
     if (!o || o <= 1 || p <= 0) return 0;
     const b = o - 1;
@@ -449,19 +496,22 @@ window.HKJCEngine = (function () {
       const dc = fitDixonColes(shin, hilLine, hilShin, hdcLine, hdcShin, hdcH, hdcA, hp, ap);
       const eloP = predictEloFormXg(hp, ap);
       const mlP = predictCalibratedML(weights, shin, hilLine, hilShin, hdcLine, hp, ap);
+      const skellamP = predictAhOuSkellam(shin, hdcLine, hdcShin, hilLine, hilShin);
 
       const bothReal = hp.src !== 'Market-Implied Prior' && ap.src !== 'Market-Implied Prior';
       const anyReal = hp.src !== 'Market-Implied Prior' || ap.src !== 'Market-Implied Prior';
+      const steamP = predictSteamMomentum(shin, deltaH, deltaA, hp, ap, bothReal);
       const w = getEffectiveWeights(anyReal, bothReal);
 
-      // 2. Log-Odds / Geometric Probability Pooling + Bayesian Market-Anchor Shrinkage
-      // Prevents tail-probability inflation on extreme underdogs/draws (e.g. 1.5% -> 9% fake EV)
+      // 2. 6-Model Log-Odds / Geometric Probability Pooling + Bayesian Market-Anchor Shrinkage
       const eps = 1e-4;
       const geoRaw = [0, 1, 2].map((i) => Math.exp(
         w[0] * Math.log(Math.max(eps, shin[i])) +
         w[1] * Math.log(Math.max(eps, dc.probs[i])) +
         w[2] * Math.log(Math.max(eps, eloP[i])) +
-        w[3] * Math.log(Math.max(eps, mlP[i]))
+        w[3] * Math.log(Math.max(eps, mlP[i])) +
+        w[4] * Math.log(Math.max(eps, skellamP[i])) +
+        w[5] * Math.log(Math.max(eps, steamP[i]))
       ));
       const geoSum = geoRaw.reduce((a, b) => a + b, 0);
       let ens = geoRaw.map((x) => x / geoSum);
@@ -481,11 +531,11 @@ window.HKJCEngine = (function () {
       const order = [0, 1, 2].sort((a, b) => ens[b] - ens[a]);
       const topIdx = order[0], secIdx = order[1];
       const topP = ens[topIdx];
-      const mods = [shin, dc.probs, eloP, mlP];
+      const mods = [shin, dc.probs, eloP, mlP, skellamP, steamP];
       const agree = mods.filter((m) => m.indexOf(Math.max(...m)) === topIdx).length;
-      const meanT = mods.reduce((s, m) => s + m[topIdx], 0) / 4;
-      const stdT = Math.sqrt(mods.reduce((s, m) => s + Math.pow(m[topIdx] - meanT, 2), 0) / 4);
-      const consensus = +Math.max(0, Math.min(100, (agree / 4) * 70 + (1 - Math.min(stdT, 0.25) / 0.25) * 30)).toFixed(1);
+      const meanT = mods.reduce((s, m) => s + m[topIdx], 0) / mods.length;
+      const stdT = Math.sqrt(mods.reduce((s, m) => s + Math.pow(m[topIdx] - meanT, 2), 0) / mods.length);
+      const consensus = +Math.max(0, Math.min(100, (agree / mods.length) * 70 + (1 - Math.min(stdT, 0.25) / 0.25) * 30)).toFixed(1);
 
       const names1x2 = ['主勝', '和局', '客勝'];
       const primary = names1x2[topIdx];
@@ -710,6 +760,8 @@ window.HKJCEngine = (function () {
           dc: dc.probs.map((x) => +(x * 100).toFixed(1)),
           elo: eloP.map((x) => +(x * 100).toFixed(1)),
           ml: mlP.map((x) => +(x * 100).toFixed(1)),
+          skellam: skellamP.map((x) => +(x * 100).toFixed(1)),
+          steam: steamP.map((x) => +(x * 100).toFixed(1)),
           ens: ens.map((x) => +(x * 100).toFixed(1)),
         },
         dc, primary, lean, tier, consensus, agree, isValue,
@@ -934,25 +986,24 @@ window.HKJCEngine = (function () {
   /* ==================== v2.0 SELF-CALIBRATING BACKTEST ENGINE ==================== */
   const BACKTEST_FILE = 'model_backtest_v2.json';
 
+  const MODEL_KEYS = ['shin', 'dc', 'elo', 'ml', 'skellam', 'steam', 'ens'];
+
   function loadBacktest() {
     try {
       const raw = readFile(BACKTEST_FILE);
       if (raw) {
         const b = JSON.parse(raw);
-        if (b && b.pending && b.stats) return b;
+        if (b && b.pending && b.stats) {
+          for (const k of MODEL_KEYS) {
+            if (!b.stats[k]) b.stats[k] = { n: 0, brier: 0, hits: 0 };
+          }
+          return b;
+        }
       }
     } catch (_) {}
-    return {
-      pending: {},
-      evaluatedIds: {},
-      stats: {
-        shin: { n: 0, brier: 0, hits: 0 },
-        dc: { n: 0, brier: 0, hits: 0 },
-        elo: { n: 0, brier: 0, hits: 0 },
-        ml: { n: 0, brier: 0, hits: 0 },
-        ens: { n: 0, brier: 0, hits: 0 },
-      }
-    };
+    const stats = {};
+    for (const k of MODEL_KEYS) stats[k] = { n: 0, brier: 0, hits: 0 };
+    return { pending: {}, evaluatedIds: {}, stats };
   }
 
   function recordPredictionsForBacktest(matches) {
@@ -969,6 +1020,8 @@ window.HKJCEngine = (function () {
           dc: m.models.dc.map((x) => x / 100),
           elo: m.models.elo.map((x) => x / 100),
           ml: m.models.ml.map((x) => x / 100),
+          skellam: (m.models.skellam || m.models.shin).map((x) => x / 100),
+          steam: (m.models.steam || m.models.shin).map((x) => x / 100),
           ens: m.models.ens.map((x) => x / 100),
         };
       }
@@ -981,9 +1034,10 @@ window.HKJCEngine = (function () {
     if (!pred || bt.evaluatedIds[id]) return false;
     const actual = hg > ag ? 0 : (hg === ag ? 1 : 2);
     const y = [actual === 0 ? 1 : 0, actual === 1 ? 1 : 0, actual === 2 ? 1 : 0];
-    for (const k of ['shin', 'dc', 'elo', 'ml', 'ens']) {
+    for (const k of MODEL_KEYS) {
       const p = pred[k];
       if (!p) continue;
+      if (!bt.stats[k]) bt.stats[k] = { n: 0, brier: 0, hits: 0 };
       const bs = Math.pow(p[0] - y[0], 2) + Math.pow(p[1] - y[1], 2) + Math.pow(p[2] - y[2], 2);
       const pick = p.indexOf(Math.max(...p));
       bt.stats[k].n += 1;
@@ -1035,7 +1089,7 @@ window.HKJCEngine = (function () {
   function getBacktestStats(btObj) {
     const bt = btObj || loadBacktest();
     const out = {};
-    for (const k of ['shin', 'dc', 'elo', 'ml', 'ens']) {
+    for (const k of MODEL_KEYS) {
       const s = bt.stats[k] || { n: 0, brier: 0, hits: 0 };
       out[k] = {
         n: s.n,
@@ -1048,13 +1102,16 @@ window.HKJCEngine = (function () {
   }
 
   function getEffectiveWeights(anyReal, bothReal) {
-    const base = !anyReal ? [0.44, 0.34, 0.04, 0.18] : (!bothReal ? [0.38, 0.30, 0.10, 0.22] : [0.32, 0.28, 0.18, 0.22]);
+    // 6-Model Weights: [shin, dc, elo, ml, skellam, steam]
+    const base = !anyReal
+      ? [0.30, 0.24, 0.04, 0.14, 0.18, 0.10]
+      : (!bothReal ? [0.25, 0.22, 0.09, 0.16, 0.17, 0.11] : [0.21, 0.20, 0.14, 0.17, 0.16, 0.12]);
     if (getPref('auto_calibrate', 'true') !== 'true') return base;
     const st = getBacktestStats();
     // Gently adapt ensemble weights once >= 12 real post-match results are logged
     if (!st.shin || st.shin.n < 12) return base;
-    const keys = ['shin', 'dc', 'elo', 'ml'];
-    const invBriers = keys.map((k) => 1 / Math.max(0.25, st[k].brier || 0.60));
+    const keys = ['shin', 'dc', 'elo', 'ml', 'skellam', 'steam'];
+    const invBriers = keys.map((k) => 1 / Math.max(0.25, (st[k] && st[k].brier) || 0.60));
     const sumInv = invBriers.reduce((a, b) => a + b, 0);
     const learned = invBriers.map((v) => v / sumInv);
     // 75% prior + 25% learned empirical accuracy

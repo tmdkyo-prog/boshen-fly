@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-BoshenFly v2.6 — 24/7 Autonomous Simulated Betting Expert (波神自主投注專家)
+BoshenFly v2.7 — 24/7 Autonomous Simulated Betting Expert (6-Model + Single/Parlay AI)
 Runs automatically in GitHub Actions every 30 minutes right after update_odds.py:
-  1. Settles pending expert bets from HKJC CSV & data/recent_results.json (exact HKJC rules)
-  2. Analyzes performance by market / league / odds bucket / recent form
-  3. Generates Cantonese experience reflections & self-evolves strategy parameters (Feedback Loop)
-  4. Scans upcoming pre-match value opportunities & autonomously places disciplined Kelly bets
+  1. Settles pending SINGLE & MULTI-PARLAY (All-Up) bets leg-by-leg from HKJC CSV & recent_results.json
+  2. Tracks Single vs Parlay ROI, market ROI, league ROI & odds buckets; self-evolves strategy rules
+  3. Runs 6-Model Ensemble (Shin, Dixon-Coles, Elo+xG, ML, AH/OU Skellam, Steam Momentum)
+  4. Dynamically decides when to play SINGLE vs MULTI-PARLAY (2x1 / 3x1 / 3x4) via exact 2^n Snowball EV
 """
 import csv
+import itertools
 import json
 import math
 import re
@@ -32,11 +33,19 @@ MARKET_LABELS = {
     "HLH": "主隊入球", "HLA": "客隊入球", "PARLAY": "多串過關",
 }
 
+PARLAY_FORMULAS = {
+    2: [{"code": "2x1", "label": "2串1", "ks": [2], "desc": "1注 (2關全過)"}],
+    3: [
+        {"code": "3x1", "label": "3串1", "ks": [3], "desc": "1注 (3關全過)"},
+        {"code": "3x4", "label": "3串4", "ks": [2, 3], "desc": "4注 (防斷1關)"},
+    ],
+}
+
 
 def default_ledger(ts):
     return {
-        "version": "2.6",
-        "name": "波神自主投注專家 AI",
+        "version": "2.7",
+        "name": "波神自主投注專家 AI (6大模型·單注/多串雙軌)",
         "updatedAt": ts,
         "initialBankroll": 10000.0,
         "cash": 10000.0,
@@ -45,20 +54,24 @@ def default_ledger(ts):
             "minProb": 40.0,
             "maxOdds": 3.6,
             "kellyScale": 1.0,
+            "parlayMinEv": 5.0,
+            "parlayMinHitProb": 25.0,
+            "parlayScale": 1.0,
             "dailyCapPct": 15.0,
             "maxPending": 6,
+            "maxPendingParlays": 2,
             "preferMarkets": ["HDC", "HIL"],
             "avoidLeagues": [],
             "marketWeights": {"HAD": 1.0, "HDC": 1.1, "HIL": 1.05, "HHA": 1.0, "FHA": 0.95},
             "modeLabel": "穩健平衡模式",
         },
-        "summaryText": "專家帳戶已啟動（初始本金 HK$10,000），正每 30 分鐘自動掃描馬會賽前盤口，嚴選低抽水正期望值 (+EV) 場次並於完場後自動結算復盤。",
+        "summaryText": "專家帳戶已升級至 v2.7（6 大量化模型＋單注/多串智能決策），初始本金 HK$10,000，每 30 分鐘自動掃描馬會賽前盤口、自動逐關結算並自我進化規則。",
         "lessons": [
             {
                 "at": ts[:16].replace("T", " "),
                 "type": "INIT",
-                "title": "🚀 波神專家正式上線",
-                "detail": "初始本金 HK$10,000，採用 1/4 凱利注碼紀律、每日上限 15%，優先揀選低抽水讓球盤 (HDC) 及入球大細 (HIL)，賽後自動按實戰 ROI 動態調整策略。",
+                "title": "🚀 波神專家 v2.7 升級（6模型＋單注/多串雙軌）",
+                "detail": "導入 6 大量化模型（含讓球大細 Skellam 逆推＋資金動能貝氏修正），並自動以 2^n 滾雪球 EV 判斷幾時出單注、幾時出 2串1 / 3串4，賽後分開檢討單注與多串 ROI。",
             }
         ],
         "bets": [],
@@ -247,6 +260,62 @@ def predict_elo(hp, ap):
     return [p_h / s, p_d / s, p_a / s]
 
 
+def predict_ml(weights, shin, hil_line, hil_shin, hdc_line, hp, ap):
+    if not weights or not weights.get("coef"):
+        return list(shin)
+    ou_p = hil_shin[0] if hil_line == 2.5 else (min(0.85, hil_shin[0] + 0.15) if hil_line > 2.5 else max(0.20, hil_shin[0] - 0.15))
+    ah_l = hdc_line if hdc_line is not None else (0.45 - shin[0]) * 2.5
+    xg_diff = (hp["xg5"] - hp["xga5"]) - (ap["xg5"] - ap["xga5"])
+    x = [
+        shin[0], shin[1], shin[2], ou_p, ah_l,
+        hp["elo"] - ap["elo"], hp["form5"], ap["form5"], hp["form5"] - ap["form5"],
+        hp["xg5"], hp["xga5"], ap["xg5"], ap["xga5"], xg_diff, hp.get("rest", 6) - ap.get("rest", 6),
+    ]
+    xs = [(x[i] - weights["mean"][i]) / (weights["scale"][i] or 1.0) for i in range(len(x))]
+    logits = [weights["intercept"][c] + sum(weights["coef"][c][i] * xs[i] for i in range(len(xs))) for c in range(3)]
+    m = max(logits)
+    ex = [math.exp(v - m) for v in logits]
+    es = sum(ex)
+    return [v / es for v in ex]
+
+
+def predict_ah_ou_skellam(shin, hdc_line, hdc_shin, hil_line, hil_shin):
+    if hdc_line is None or not hdc_shin:
+        return list(shin)
+    total_g = max(1.35, min(4.6, hil_line + (hil_shin[0] - 0.5) * 1.15))
+    diff_g = max(-2.6, min(2.6, -hdc_line + (hdc_shin[0] - 0.5) * 0.85))
+    mu_h = max(0.30, min(3.8, (total_g + diff_g) / 2.0))
+    mu_a = max(0.30, min(3.8, (total_g - diff_g) / 2.0))
+    mat = build_dc_matrix(mu_h, mu_a, -0.09)
+    p_h = p_d = p_a = 0.0
+    for i in range(MAX_GOALS + 1):
+        for j in range(MAX_GOALS + 1):
+            if i > j:
+                p_h += mat[i][j]
+            elif i == j:
+                p_d += mat[i][j]
+            else:
+                p_a += mat[i][j]
+    s = max(1e-6, p_h + p_d + p_a)
+    return [p_h / s, p_d / s, p_a / s]
+
+
+def predict_steam_momentum(shin, hp, ap, both_real):
+    mismatch_h = 0.0
+    if both_real:
+        att_h = (hp["xg5"] - 1.35) + (ap["xga5"] - 1.35)
+        att_a = (ap["xg5"] - 1.35) + (hp["xga5"] - 1.35)
+        rest_e = max(-4, min(4, hp.get("rest", 6) - ap.get("rest", 6))) * 0.015
+        mismatch_h = max(-0.18, min(0.18, (att_h - att_a) * 0.12 + rest_e))
+    raw = [
+        max(1e-4, shin[0]) * math.exp(mismatch_h),
+        max(1e-4, shin[1]),
+        max(1e-4, shin[2]) * math.exp(-mismatch_h),
+    ]
+    s = sum(raw)
+    return [v / s for v in raw]
+
+
 def norm_name(s):
     return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
 
@@ -258,11 +327,11 @@ def team_match(a, b):
     return na == nb or (len(na) >= 4 and len(nb) >= 4 and (na in nb or nb in na))
 
 
-def eval_leg(bet, hg, ag):
-    odds = float(bet["odds"])
-    mt = bet["marketType"]
-    side = bet["side"]
-    line = float(bet.get("line") or 0.0)
+def eval_leg(leg, hg, ag):
+    odds = float(leg["odds"])
+    mt = leg["marketType"]
+    side = leg["side"]
+    line = float(leg.get("line") or 0.0)
     factor, code, label = 0.0, "LOSS", "全輸"
 
     if mt in ("HAD", "FHA"):
@@ -306,17 +375,87 @@ def eval_leg(bet, hg, ag):
 
 
 def build_bet_reflection(bet):
+    if bet.get("betType") == "PARLAY":
+        rc = bet["resultCode"]
+        if rc == "WIN":
+            return f"多串 {bet.get('formulaLabel')} 成功過關盈利 (+${bet['profit']:.0f})，滾雪球複利奏效。"
+        if rc == "HALF_LOSS":
+            return f"{bet.get('formulaLabel')} 防斷關機制發揮作用收回部分派彩 (${bet['payout']:.0f})。"
+        return f"多串 {bet.get('formulaLabel')} 斷關失利，納入多串 ROI 追蹤以動態校準過關門檻。"
     mt_lbl = MARKET_LABELS.get(bet["marketType"], bet["marketType"])
     rc = bet["resultCode"]
     if rc in ("WIN", "HALF_WIN"):
         if float(bet.get("vig") or 12) <= 7.5:
-            return f"低抽水{mt_lbl}順利打出，模型機率優勢兌現。"
+            return f"低抽水{mt_lbl}順利打出，6 模型機率優勢兌現。"
         return f"{mt_lbl}（EV +{bet.get('ev', 0)}%）成功跑出，維持紀律。"
     if rc == "PUSH":
         return f"{mt_lbl}走盤保本，無損本金。"
     if float(bet.get("odds") or 0) >= 2.8:
-        return f"高賠選項 ({bet['odds']}倍) 未能打出，波動較大，後續注意控制賠率上限。"
-    return f"{mt_lbl}未能命中，納入盤口及聯賽樣本統計以優化下輪篩選。"
+        return f"高賠選項 ({bet['odds']}倍) 未能打出，波動較大，後續注意賠率上限。"
+    return f"{mt_lbl}未能命中，納入盤口及聯賽統計以優化下輪篩選。"
+
+
+def lookup_score(item, by_id, recent_results):
+    if item["marketType"] != "FHA" and item.get("frontEndId") in by_id:
+        hg, ag = by_id[item["frontEndId"]]
+        return hg, ag, "馬會 CSV"
+    hit = next((ev for ev in recent_results if team_match(ev.get("home"), item.get("homeEn")) and team_match(ev.get("away"), item.get("awayEn"))), None)
+    if hit:
+        if item["marketType"] == "FHA":
+            if hit.get("htH") is not None and hit.get("htA") is not None:
+                return int(hit["htH"]), int(hit["htA"]), "雲端半場賽果"
+        else:
+            return int(hit["hg"]), int(hit["ag"]), "雲端完場賽果"
+    return None, None, None
+
+
+def eval_parlay_ticket(ledger, bet, src_label, ts):
+    legs = bet.get("legs") or []
+    done_legs = sum(1 for l in legs if l.get("status") == "SETTLED")
+    bet["resultLabel"] = f"過關進行中 ({done_legs}/{len(legs)})"
+
+    all_combos_dead = True
+    total_payout = 0.0
+    win_lines = 0
+    for k in bet.get("ks") or [len(legs)]:
+        for grp in itertools.combinations(legs, k):
+            has_loss = any(l.get("status") == "SETTLED" and float(l.get("factor") or 0) == 0.0 for l in grp)
+            if not has_loss:
+                all_combos_dead = False
+            if all(l.get("status") == "SETTLED" for l in grp):
+                prod = 1.0
+                for l in grp:
+                    prod *= float(l.get("factor") or 0.0)
+                line_pay = float(bet["unitStake"]) * prod
+                total_payout += line_pay
+                if line_pay > 0.01:
+                    win_lines += 1
+
+    if done_legs < len(legs) and not all_combos_dead:
+        return False
+
+    total_payout = round(total_payout, 2)
+    profit = round(total_payout - float(bet["stake"]), 2)
+    bet["status"] = "SETTLED"
+    bet["payout"] = total_payout
+    bet["profit"] = profit
+    if profit > 0.05:
+        bet["resultCode"] = "WIN"
+        bet["resultLabel"] = f"過關中派 ({win_lines}/{bet['totalLines']}條)"
+    elif abs(profit) <= 0.05:
+        bet["resultCode"] = "PUSH"
+        bet["resultLabel"] = "打和退本"
+    elif total_payout > 0.05:
+        bet["resultCode"] = "HALF_LOSS"
+        bet["resultLabel"] = f"部分過關 ({win_lines}/{bet['totalLines']}條)"
+    else:
+        bet["resultCode"] = "LOSS"
+        bet["resultLabel"] = "過關未能命中"
+    bet["settledBy"] = src_label
+    bet["settledAt"] = ts[5:16].replace("T", " ")
+    bet["reflection"] = build_bet_reflection(bet)
+    ledger["cash"] = round(ledger["cash"] + total_payout, 2)
+    return True
 
 
 def settle_pending(ledger, csv_rows, recent_results, ts):
@@ -334,23 +473,31 @@ def settle_pending(ledger, csv_rows, recent_results, ts):
     for b in ledger["bets"]:
         if b.get("status") != "PENDING":
             continue
-        hg = ag = None
-        src = None
-        if b["marketType"] != "FHA" and b["frontEndId"] in by_id:
-            hg, ag = by_id[b["frontEndId"]]
-            src = "馬會 CSV 自動結算"
-        else:
-            hit = next((ev for ev in recent_results if team_match(ev.get("home"), b.get("homeEn")) and team_match(ev.get("away"), b.get("awayEn"))), None)
-            if hit:
-                if b["marketType"] == "FHA":
-                    if hit.get("htH") is not None and hit.get("htA") is not None:
-                        hg, ag, src = int(hit["htH"]), int(hit["htA"]), "雲端半場賽果結算"
-                else:
-                    hg, ag, src = int(hit["hg"]), int(hit["ag"]), "雲端完場賽果結算"
-
-        if hg is None or ag is None:
+        if b.get("betType") == "PARLAY":
+            changed = False
+            last_src = "雲端賽果"
+            for leg in b.get("legs") or []:
+                if leg.get("status") == "SETTLED":
+                    continue
+                hg, ag, src = lookup_score(leg, by_id, recent_results)
+                if hg is None:
+                    continue
+                factor, code, label = eval_leg(leg, hg, ag)
+                leg["status"] = "SETTLED"
+                leg["scoreStr"] = f"{hg}-{ag}" + ("半場" if leg["marketType"] == "FHA" else "")
+                leg["factor"] = factor
+                leg["resultCode"] = code
+                leg["resultLabel"] = label
+                leg["settledBy"] = src
+                last_src = src
+                changed = True
+            if changed and eval_parlay_ticket(ledger, b, last_src + "自動結算", ts):
+                settled_now.append(b)
             continue
 
+        hg, ag, src = lookup_score(b, by_id, recent_results)
+        if hg is None:
+            continue
         factor, code, label = eval_leg(b, hg, ag)
         payout = round(b["stake"] * factor, 2)
         profit = round(payout - b["stake"], 2)
@@ -360,7 +507,7 @@ def settle_pending(ledger, csv_rows, recent_results, ts):
         b["profit"] = profit
         b["resultCode"] = code
         b["resultLabel"] = label
-        b["settledBy"] = src
+        b["settledBy"] = src + "自動結算"
         b["settledAt"] = ts[5:16].replace("T", " ")
         b["reflection"] = build_bet_reflection(b)
         ledger["cash"] = round(ledger["cash"] + payout, 2)
@@ -381,18 +528,25 @@ def reflect_and_evolve(ledger, settled_now, ts):
     pushes = sum(1 for b in settled if b["resultCode"] == "PUSH")
     wr = (wins / max(1, len(settled) - pushes)) * 100.0
 
-    # Breakdown by market & league & high odds
+    # Separate Single vs Parlay performance
+    singles = [b for b in settled if b.get("betType") != "PARLAY"]
+    parlays = [b for b in settled if b.get("betType") == "PARLAY"]
+    s_stake = sum(b["stake"] for b in singles)
+    s_profit = sum(b["profit"] for b in singles)
+    s_roi = (s_profit / s_stake * 100.0) if s_stake > 0 else 0.0
+    p_stake = sum(b["stake"] for b in parlays)
+    p_profit = sum(b["profit"] for b in parlays)
+    p_roi = (p_profit / p_stake * 100.0) if p_stake > 0 else 0.0
+
     by_m = {}
     by_l = {}
     high_odds = {"n": 0, "stake": 0.0, "profit": 0.0}
-    for b in settled:
+    for b in singles:
         mt = b["marketType"]
-        by_m.setdefault(mt, {"n": 0, "w": 0, "p": 0, "stake": 0.0, "profit": 0.0})
+        by_m.setdefault(mt, {"n": 0, "w": 0, "stake": 0.0, "profit": 0.0})
         by_m[mt]["n"] += 1
         if b["resultCode"] in ("WIN", "HALF_WIN"):
             by_m[mt]["w"] += 1
-        if b["resultCode"] == "PUSH":
-            by_m[mt]["p"] += 1
         by_m[mt]["stake"] += b["stake"]
         by_m[mt]["profit"] += b["profit"]
 
@@ -408,7 +562,6 @@ def reflect_and_evolve(ledger, settled_now, ts):
             high_odds["stake"] += b["stake"]
             high_odds["profit"] += b["profit"]
 
-    # Self-evolving rules based on recent 8 bets
     recent = settled[:8]
     r_stake = sum(b["stake"] for b in recent)
     r_profit = sum(b["profit"] for b in recent)
@@ -419,16 +572,26 @@ def reflect_and_evolve(ledger, settled_now, ts):
         strat["minEv"] = min(4.2, round(strat.get("minEv", 2.5) + 0.4, 1))
         strat["kellyScale"] = max(0.60, round(strat.get("kellyScale", 1.0) - 0.15, 2))
         strat["modeLabel"] = "防守收緊模式"
-        changes.append(f"近 {len(recent)} 注回報 {r_roi:.1f}%，已收緊 EV 門檻至 +{strat['minEv']}% 並將注碼縮至 {strat['kellyScale']}x")
+        changes.append(f"近 {len(recent)} 注回報 {r_roi:.1f}%，收緊單注 EV 門檻至 +{strat['minEv']}% 並縮注至 {strat['kellyScale']}x")
     elif len(recent) >= 5 and r_roi >= 8.0:
         strat["minEv"] = max(2.2, round(strat.get("minEv", 2.5) - 0.2, 1))
         strat["kellyScale"] = min(1.15, round(strat.get("kellyScale", 1.0) + 0.1, 2))
         strat["modeLabel"] = "強勢順風模式"
-        changes.append(f"近 {len(recent)} 注回報 +{r_roi:.1f}%，維持順風節奏（注碼 {strat['kellyScale']}x）")
+        changes.append(f"近 {len(recent)} 注回報 +{r_roi:.1f}%，維持順風節奏 ({strat['kellyScale']}x)")
     else:
         strat["modeLabel"] = "穩健平衡模式"
 
-    # Market weights evolution
+    # Parlay track feedback evolution
+    if len(parlays) >= 3:
+        if p_roi <= -20.0:
+            strat["parlayMinEv"] = min(9.0, round(strat.get("parlayMinEv", 5.0) + 1.0, 1))
+            strat["parlayScale"] = max(0.50, round(strat.get("parlayScale", 1.0) - 0.20, 2))
+            changes.append(f"多串近期 ROI {p_roi:.1f}%，已提高多串門檻至 EV ≥ +{strat['parlayMinEv']}% 並縮減多串注碼至 {strat['parlayScale']}x")
+        elif p_roi >= 12.0:
+            strat["parlayMinEv"] = max(4.5, round(strat.get("parlayMinEv", 5.0) - 0.5, 1))
+            strat["parlayScale"] = min(1.15, round(strat.get("parlayScale", 1.0) + 0.10, 2))
+            changes.append(f"多串實戰表現出色 (ROI +{p_roi:.1f}%)，維持滾雪球出擊")
+
     mw = strat.get("marketWeights") or {}
     prefer = []
     for mt, g in by_m.items():
@@ -439,38 +602,32 @@ def reflect_and_evolve(ledger, settled_now, ts):
                 prefer.append(mt)
             elif m_roi <= -15.0:
                 mw[mt] = 0.65
-                changes.append(f"{MARKET_LABELS.get(mt, mt)} 近期 ROI {m_roi:.1f}%，已降低選盤權重")
+                changes.append(f"{MARKET_LABELS.get(mt, mt)} 近期 ROI {m_roi:.1f}%，已降權")
             else:
                 mw[mt] = 1.0
     strat["marketWeights"] = mw
     if prefer:
         strat["preferMarkets"] = prefer
 
-    # High odds cap evolution
     if high_odds["n"] >= 3 and high_odds["stake"] > 0 and (high_odds["profit"] / high_odds["stake"] * 100.0) <= -20.0:
         if strat.get("maxOdds", 3.6) > 2.9:
             strat["maxOdds"] = 2.9
-            changes.append("高賠 (≥2.8) 實戰虧損，已自動收緊賠率上限至 2.90")
+            changes.append("高賠 (≥2.8) 實戰虧損，已收緊賠率上限至 2.90")
 
-    # League cooling-off list
     avoid = [lg for lg, g in by_l.items() if g["n"] >= 4 and g["stake"] > 0 and (g["profit"] / g["stake"] * 100.0) <= -25.0]
     strat["avoidLeagues"] = avoid[:6]
-    if avoid:
-        changes.append(f"暫避連輸聯賽：{'、'.join(avoid[:3])}")
 
-    # Build top-level summary
-    best_m = max(by_m.items(), key=lambda kv: (kv[1]["profit"] / max(1, kv[1]["stake"])), default=(None, None))
-    best_m_txt = f"強項盤口：{MARKET_LABELS.get(best_m[0], best_m[0])} ({best_m[1]['w']}/{best_m[1]['n']}勝)" if best_m[0] else ""
+    track_txt = f"單注 {len(singles)}注 (ROI {s_roi:+.1f}%)｜多串 {len(parlays)}注 (ROI {p_roi:+.1f}%)"
     ledger["summaryText"] = (
-        f"累計已結算 {len(settled)} 注，勝率 {wr:.1f}%，總盈虧 {'+' if tot_profit >= 0 else ''}HK${tot_profit:.1f}（ROI {'+' if roi >= 0 else ''}{roi:.1f}%）。"
-        f"目前處於【{strat['modeLabel']}】（EV ≥ +{strat['minEv']}%、賠率 ≤ {strat['maxOdds']}、注碼 {strat['kellyScale']}x）。{best_m_txt}"
+        f"累計已結算 {len(settled)} 注，勝率 {wr:.1f}%，總盈虧 {'+' if tot_profit >= 0 else ''}HK${tot_profit:.1f}（ROI {roi:+.1f}%）。"
+        f"{track_txt}。目前處於【{strat['modeLabel']}】。"
     )
 
     if settled_now:
         pnl_now = sum(b["profit"] for b in settled_now)
         wins_now = sum(1 for b in settled_now if b["resultCode"] in ("WIN", "HALF_WIN"))
         detail = f"本次自動結算 {len(settled_now)} 注（中 {wins_now} 注，盈虧 {'+' if pnl_now >= 0 else ''}HK${pnl_now:.1f}）。" + (
-            "策略反饋調整：" + "；".join(changes) + "。" if changes else "各項盤口表現平穩，維持現有凱利紀律。"
+            "策略反饋調整：" + "；".join(changes) + "。" if changes else "單注及多串均在預期波動內，維持紀律。"
         )
         ledger["lessons"].insert(0, {
             "at": ts[:16].replace("T", " "),
@@ -481,7 +638,115 @@ def reflect_and_evolve(ledger, settled_now, ts):
         ledger["lessons"] = ledger["lessons"][:30]
 
 
-def scan_and_bet(ledger, csv_rows, team_db, now_hkt, ts):
+def eval_best_parlay(pool_items, strat, equity, cash, rem_cap):
+    if len(pool_items) < 2:
+        return None
+    top_pool = pool_items[:3]
+    best_opt = None
+    best_score = -1e9
+
+    for n in range(2, len(top_pool) + 1):
+        sub = top_pool[:n]
+        legs = [{
+            "frontEndId": r.get("FrontEndID") or r.get("MatchID"),
+            "tournament": r.get("Tournament") or "",
+            "kickoff": str(r.get("KickOffTime") or "")[:16].replace("T", " "),
+            "home": r.get("HomeTeam") or "",
+            "away": r.get("AwayTeam") or "",
+            "homeEn": hp.get("en") or r.get("HomeTeam") or "",
+            "awayEn": ap.get("en") or r.get("AwayTeam") or "",
+            "marketType": c["marketType"],
+            "side": c["side"],
+            "line": c["line"],
+            "sel": c["sel"],
+            "odds": c["odds"],
+            "prob": c["prob"],
+            "ev": c["ev"],
+            "vig": c["vig"],
+            "status": "PENDING",
+            "scoreStr": None,
+            "factor": None,
+            "resultCode": None,
+            "resultLabel": "待完場",
+            "settledBy": None,
+        } for _, r, hp, ap, c in sub]
+
+        has_hdc = any(l["marketType"] == "HDC" for l in legs)
+        p_arr = [max(0.05, min(0.95, l["prob"] / 100.0)) for l in legs]
+        m_arr = [(1.0 + l["ev"] / 100.0) / p_arr[i] for i, l in enumerate(legs)]
+
+        for f in PARLAY_FORMULAS.get(n, []):
+            all_combos = []
+            for k in f["ks"]:
+                all_combos.extend(list(itertools.combinations(range(n), k)))
+            total_lines = len(all_combos)
+            min_unit = max(10, int(math.ceil(HDC_MIN_TOTAL / total_lines / 10.0) * 10)) if has_hdc else 10
+            min_total = min_unit * total_lines
+            if min_total > cash or min_total > rem_cap:
+                continue
+
+            exp_ratio = 0.0
+            hit_any = 0.0
+            kelly_g = 0.0
+            for mask in range(1 << n):
+                pm = 1.0
+                for i in range(n):
+                    pm *= p_arr[i] if (mask & (1 << i)) else (1.0 - p_arr[i])
+                sum_m = 0.0
+                for grp in all_combos:
+                    prod = 1.0
+                    for idx in grp:
+                        if mask & (1 << idx):
+                            prod *= m_arr[idx]
+                        else:
+                            prod = 0.0
+                            break
+                    sum_m += prod
+                r_mult = sum_m / total_lines
+                exp_ratio += pm * r_mult
+                if r_mult > 0.0001:
+                    hit_any += pm
+                kelly_g += pm * math.log(max(0.01, 1.0 + 0.04 * (r_mult - 1.0)))
+
+            snow_ev = round((exp_ratio - 1.0) * 100.0, 2)
+            hit_pct = round(hit_any * 100.0, 1)
+            if snow_ev < float(strat.get("parlayMinEv", 5.0)) or hit_pct < float(strat.get("parlayMinHitProb", 25.0)):
+                continue
+
+            opt_sc = kelly_g * 12000.0 + 0.14 * snow_ev + 0.05 * hit_pct
+            if opt_sc > best_score:
+                target_tot = max(min_total, round((equity * 0.018 * float(strat.get("parlayScale", 1.0))) / 10.0) * 10)
+                unit = max(min_unit, int(round((target_tot / total_lines) / 10.0) * 10))
+                while unit * total_lines > min(cash, rem_cap) and unit > min_unit:
+                    unit -= 10
+                total_stake = unit * total_lines
+                if total_stake > min(cash, rem_cap):
+                    continue
+                pot_pay = 0.0
+                for grp in all_combos:
+                    prod = 1.0
+                    for idx in grp:
+                        prod *= legs[idx]["odds"]
+                    pot_pay += unit * prod
+                best_score = opt_sc
+                best_opt = {
+                    "formulaCode": f["code"],
+                    "formulaLabel": f["label"],
+                    "formulaDesc": f["desc"],
+                    "ks": f["ks"],
+                    "totalLines": total_lines,
+                    "unitStake": unit,
+                    "stake": total_stake,
+                    "hasHdc": has_hdc,
+                    "potentialPayout": round(pot_pay, 1),
+                    "snowballEvPct": snow_ev,
+                    "hitAnyProbPct": hit_pct,
+                    "legs": legs,
+                }
+    return best_opt
+
+
+def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
     strat = ledger["strategy"]
     pending = [b for b in ledger["bets"] if b.get("status") == "PENDING"]
     if len(pending) >= int(strat.get("maxPending", 6)):
@@ -494,11 +759,21 @@ def scan_and_bet(ledger, csv_rows, team_db, now_hkt, ts):
     if today_stake >= daily_cap:
         return 0
 
-    existing_ids = {b["frontEndId"] for b in ledger["bets"] if b.get("status") == "PENDING" or str(b.get("placedAt") or "").startswith(today_prefix)}
+    existing_ids = set()
+    for b in ledger["bets"]:
+        if b.get("status") == "PENDING" or str(b.get("placedAt") or "").startswith(today_prefix):
+            if b.get("betType") == "PARLAY":
+                for l in b.get("legs") or []:
+                    existing_ids.add(l.get("frontEndId"))
+            else:
+                existing_ids.add(b.get("frontEndId"))
+
     avoid_leagues = set(strat.get("avoidLeagues") or [])
     mw = strat.get("marketWeights") or {}
 
-    picks = []
+    single_picks = []
+    parlay_pool = []
+
     for r in csv_rows:
         st_up = str(r.get("Status") or "PREEVENT").upper().strip()
         if st_up and "PRE" not in st_up:
@@ -510,7 +785,6 @@ def scan_and_bet(ledger, csv_rows, team_db, now_hkt, ts):
         if tour in avoid_leagues:
             continue
 
-        # Only bet matches kicking off between 25 mins and 18 hours from now
         ko_raw = str(r.get("KickOffTime") or "")
         try:
             ko_dt = datetime.fromisoformat(ko_raw.replace("Z", "+00:00"))
@@ -540,20 +814,28 @@ def scan_and_bet(ledger, csv_rows, team_db, now_hkt, ts):
         hil_vig = round(calc_overround([hil_hi, hil_lo]), 1) if (hil_hi and hil_lo) else 0.0
         hil_shin = devig_shin([hil_hi, hil_lo]) if hil_vig > 0 else [0.5, 0.5]
 
+        # 6-Model Ensemble
         dc = fit_dc(shin, hil_line, hil_shin, hdc_line, hdc_shin, hdc_h, hdc_a, hp, ap)
         elo_p = predict_elo(hp, ap)
+        ml_p = predict_ml(weights, shin, hil_line, hil_shin, hdc_line, hp, ap)
+        skellam_p = predict_ah_ou_skellam(shin, hdc_line, hdc_shin, hil_line, hil_shin)
         both_real = ("Market-Implied" not in str(hp.get("src") or "")) and ("Market-Implied" not in str(ap.get("src") or ""))
-        w = [0.40, 0.36, 0.24] if both_real else [0.52, 0.40, 0.08]
-        geo = [math.exp(w[0] * math.log(max(1e-4, shin[i])) + w[1] * math.log(max(1e-4, dc["probs"][i])) + w[2] * math.log(max(1e-4, elo_p[i]))) for i in range(3)]
+        steam_p = predict_steam_momentum(shin, hp, ap, both_real)
+
+        w = [0.21, 0.20, 0.14, 0.17, 0.16, 0.12] if both_real else [0.30, 0.24, 0.04, 0.14, 0.18, 0.10]
+        mods = [shin, dc["probs"], elo_p, ml_p, skellam_p, steam_p]
+        geo = [math.exp(sum(w[k] * math.log(max(1e-4, mods[k][i])) for k in range(6))) for i in range(3)]
         gs = sum(geo)
         ens = [x / gs for x in geo]
 
+        top_idx = max(range(3), key=lambda i: ens[i])
+        agree = sum(1 for m in mods if max(range(3), key=lambda i: m[i]) == top_idx)
+        consensus = round((agree / 6.0) * 100.0, 1)
+
         cands = []
-        # HAD
         for idx, (lbl, od, side) in enumerate((("主勝 HAD-H", had_h, "H"), ("和局 HAD-D", had_d, "D"), ("客勝 HAD-A", had_a, "A"))):
             pm = ens[idx]
             cands.append({"marketType": "HAD", "side": side, "line": 0.0, "sel": lbl, "odds": od, "prob": round(pm * 100, 1), "ev": round((pm * od - 1.0) * 100, 2), "vig": had_vig})
-        # HDC
         if hdc_vig > 0 and dc.get("ah"):
             tilt = max(-0.025, min(0.025, (elo_p[0] - shin[0]) * 0.18)) if both_real else 0.0
             ph = max(0.05, min(0.95, dc["ah"]["pH"] + tilt))
@@ -563,7 +845,6 @@ def scan_and_bet(ledger, csv_rows, team_db, now_hkt, ts):
             s_a = f"HDC 客受讓 (+{opp})" if opp > 0 else f"HDC 客讓 ({opp})"
             cands.append({"marketType": "HDC", "side": "H", "line": hdc_line, "sel": s_h, "odds": hdc_h, "prob": round(ph * 100, 1), "ev": round(dc["ah"]["evH"] + tilt * 100, 2), "vig": hdc_vig})
             cands.append({"marketType": "HDC", "side": "A", "line": hdc_line, "sel": s_a, "odds": hdc_a, "prob": round(pa * 100, 1), "ev": round(dc["ah"]["evA"] - tilt * 100, 2), "vig": hdc_vig})
-        # HIL
         if hil_vig > 0:
             po = dc["pOver"]
             pu = 1.0 - po
@@ -574,25 +855,30 @@ def scan_and_bet(ledger, csv_rows, team_db, now_hkt, ts):
         min_prob = float(strat.get("minProb", 40.0))
         max_odds = float(strat.get("maxOdds", 3.6))
 
-        best_c = None
-        best_sc = -1e9
+        best_s = best_p = None
+        best_s_sc = best_p_sc = -1e9
         for c in cands:
-            if c["odds"] < 1.40 or c["odds"] > max_odds:
-                continue
-            if c["prob"] < min_prob or c["ev"] < min_ev or c["ev"] > 16.0:
-                continue
             w_m = float(mw.get(c["marketType"], 1.0))
             vig_bonus = max(0.0, (13.0 - c["vig"]) * 0.12)
             sc = (c["ev"] * math.sqrt(c["prob"] / 100.0) + vig_bonus) * w_m
-            if sc > best_sc:
-                best_sc, best_c = sc, c
+            if 1.40 <= c["odds"] <= max_odds and c["prob"] >= min_prob and min_ev <= c["ev"] <= 16.0:
+                if sc > best_s_sc:
+                    best_s_sc, best_s = sc, c
+            if 1.40 <= c["odds"] <= min(3.20, max_odds) and c["prob"] >= 44.0 and max(2.0, min_ev - 0.3) <= c["ev"] <= 16.0 and consensus >= 50.0:
+                if sc > best_p_sc:
+                    best_p_sc, best_p = sc, c
 
-        if best_c:
-            picks.append((best_sc, r, hp, ap, best_c))
+        if best_s:
+            single_picks.append((best_s_sc, r, hp, ap, best_s, agree))
+        if best_p:
+            parlay_pool.append((best_p_sc, r, hp, ap, best_p))
 
-    picks.sort(key=lambda x: x[0], reverse=True)
+    single_picks.sort(key=lambda x: x[0], reverse=True)
+    parlay_pool.sort(key=lambda x: x[0], reverse=True)
+
     placed = 0
-    for sc, r, hp, ap, c in picks[:2]:
+    # Track A: Place 1 top Single bet
+    for sc, r, hp, ap, c, agree in single_picks[:1]:
         if len(pending) + placed >= int(strat.get("maxPending", 6)):
             break
         p = c["prob"] / 100.0
@@ -609,7 +895,8 @@ def scan_and_bet(ledger, csv_rows, team_db, now_hkt, ts):
                 continue
 
         bet = {
-            "betId": f"EXP_{int(now_hkt.timestamp())}_{placed}",
+            "betId": f"EXP_{int(now_hkt.timestamp())}_S",
+            "betType": "SINGLE",
             "placedAt": ts[:16].replace("T", " "),
             "frontEndId": r.get("FrontEndID") or r.get("MatchID"),
             "tournament": r.get("Tournament") or "",
@@ -627,7 +914,7 @@ def scan_and_bet(ledger, csv_rows, team_db, now_hkt, ts):
             "ev": c["ev"],
             "vig": c["vig"],
             "stake": int(raw_stake),
-            "reason": f"【{strat['modeLabel']}】模型勝率 {c['prob']}% · EV +{c['ev']}% · 抽水 {c['vig']}%",
+            "reason": f"【單注重心·6模型 {agree}/6】勝率 {c['prob']}% · EV +{c['ev']}% · 抽水 {c['vig']}%",
             "status": "PENDING",
             "resultCode": None,
             "resultLabel": "待開賽 / 進行中",
@@ -643,7 +930,42 @@ def scan_and_bet(ledger, csv_rows, team_db, now_hkt, ts):
         today_stake += bet["stake"]
         placed += 1
 
-    # Keep latest 120 bets in ledger
+    # Track B: Dynamically decide whether to place a Smart Multi-Parlay (2x1 / 3x1 / 3x4)
+    pending_parlays = sum(1 for b in ledger["bets"] if b.get("status") == "PENDING" and b.get("betType") == "PARLAY")
+    if pending_parlays < int(strat.get("maxPendingParlays", 2)) and (len(pending) + placed) < int(strat.get("maxPending", 6)):
+        rem_cap = daily_cap - today_stake
+        parlay_opt = eval_best_parlay(parlay_pool, strat, equity, ledger["cash"], rem_cap)
+        if parlay_opt:
+            p_bet = {
+                "betId": f"EXPP_{int(now_hkt.timestamp())}",
+                "betType": "PARLAY",
+                "placedAt": ts[:16].replace("T", " "),
+                "formulaCode": parlay_opt["formulaCode"],
+                "formulaLabel": parlay_opt["formulaLabel"],
+                "formulaDesc": parlay_opt["formulaDesc"],
+                "ks": parlay_opt["ks"],
+                "totalLines": parlay_opt["totalLines"],
+                "unitStake": parlay_opt["unitStake"],
+                "stake": parlay_opt["stake"],
+                "hasHdc": parlay_opt["hasHdc"],
+                "potentialPayout": parlay_opt["potentialPayout"],
+                "snowballEvPct": parlay_opt["snowballEvPct"],
+                "hitAnyProbPct": parlay_opt["hitAnyProbPct"],
+                "legs": parlay_opt["legs"],
+                "reason": f"【多串滾雪球·{parlay_opt['formulaLabel']}】{len(parlay_opt['legs'])}場獨立+EV合體，滾雪球 EV +{parlay_opt['snowballEvPct']}% · 有派彩率 {parlay_opt['hitAnyProbPct']}%",
+                "status": "PENDING",
+                "resultCode": None,
+                "resultLabel": f"過關進行中 (0/{len(parlay_opt['legs'])})",
+                "payout": 0.0,
+                "profit": 0.0,
+                "settledBy": None,
+                "settledAt": None,
+                "reflection": None,
+            }
+            ledger["cash"] = round(ledger["cash"] - p_bet["stake"], 2)
+            ledger["bets"].insert(0, p_bet)
+            placed += 1
+
     ledger["bets"] = ledger["bets"][:120]
     return placed
 
@@ -660,6 +982,11 @@ def main():
     else:
         ledger = default_ledger(ts)
 
+    # Ensure v2.7 strategy defaults exist on upgraded ledgers
+    st_def = default_ledger(ts)["strategy"]
+    for k, v in st_def.items():
+        ledger.setdefault("strategy", {}).setdefault(k, v)
+
     csv_rows = []
     if LIVE_CSV_PATH.exists():
         with LIVE_CSV_PATH.open("r", encoding="utf-8", newline="") as f:
@@ -673,19 +1000,23 @@ def main():
             recent_results = []
 
     team_db = {}
+    weights = None
     if BUNDLE_PATH.exists():
         try:
-            team_db = (json.loads(BUNDLE_PATH.read_text(encoding="utf-8")).get("team_db")) or {}
+            bnd = json.loads(BUNDLE_PATH.read_text(encoding="utf-8"))
+            team_db = bnd.get("team_db") or {}
+            weights = bnd.get("model_weights")
         except Exception:
-            team_db = {}
+            pass
 
     settled_now = settle_pending(ledger, csv_rows, recent_results, ts)
     reflect_and_evolve(ledger, settled_now, ts)
-    placed_now = scan_and_bet(ledger, csv_rows, team_db, now_hkt, ts)
+    placed_now = scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts)
 
+    ledger["version"] = "2.7"
     ledger["updatedAt"] = ts
     LEDGER_PATH.write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"AutoExpert done: settled {len(settled_now)}, placed {placed_now}, cash HK${ledger['cash']}")
+    print(f"AutoExpert v2.7 done: settled {len(settled_now)}, placed {placed_now}, cash HK${ledger['cash']}")
 
 
 if __name__ == "__main__":

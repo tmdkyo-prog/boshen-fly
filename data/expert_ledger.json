@@ -1,7 +1,7 @@
 {
-  "version": "2.6",
-  "name": "波神自主投注專家 AI",
-  "updatedAt": "2026-12-13T00:16:00+08:00",
+  "version": "2.7",
+  "name": "波神自主投注專家 AI (6大模型·單注/多串雙軌)",
+  "updatedAt": "2026-12-13T01:06:00+08:00",
   "initialBankroll": 10000.0,
   "cash": 10000.0,
   "strategy": {
@@ -9,8 +9,12 @@
     "minProb": 40.0,
     "maxOdds": 3.6,
     "kellyScale": 1.0,
+    "parlayMinEv": 5.0,
+    "parlayMinHitProb": 25.0,
+    "parlayScale": 1.0,
     "dailyCapPct": 15.0,
     "maxPending": 6,
+    "maxPendingParlays": 2,
     "preferMarkets": ["HDC", "HIL"],
     "avoidLeagues": [],
     "marketWeights": {
@@ -22,13 +26,13 @@
     },
     "modeLabel": "穩健平衡模式"
   },
-  "summaryText": "專家帳戶已啟動（初始本金 HK$10,000），雲端每 30 分鐘自動掃描馬會賽前盤口，嚴選低抽水正期望值 (+EV) 場次並於完場後自動結算及總結經驗反饋；你亦可按下方按鈕即時執行一次專家巡盤！",
+  "summaryText": "專家已升級至 v2.7（6 大量化模型＋單注／多串智能雙軌決策），初始本金 HK$10,000。雲端每 30 分鐘自動掃描馬會賽前盤口，按滾雪球 EV 動態決定出單注定出 2串1/3串4，完場自動逐關結算並進化策略！",
   "lessons": [
     {
-      "at": "2026-12-13 00:16",
+      "at": "2026-12-13 01:06",
       "type": "INIT",
-      "title": "🚀 波神自主投注專家正式上線",
-      "detail": "初始本金 HK$10,000，採用 1/4 凱利注碼紀律、每日上限 15%，優先揀選低抽水讓球盤 (HDC) 及入球大細 (HIL)，賽後自動按實戰 ROI 動態調整策略。"
+      "title": "🚀 波神專家 v2.7 升級（6大模型＋單注/多串智能決策）",
+      "detail": "升級至 6 大量化模型（新增讓球大細 Skellam 逆推＋聰明錢動能貝氏模型），並內建 2^n 滾雪球 EV 演算法自動判斷買單注定多串，賽後分開復盤單注與多串 ROI。"
     }
   ],
   "bets": []
