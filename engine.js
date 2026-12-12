@@ -1517,9 +1517,281 @@ window.HKJCEngine = (function () {
     throw new Error('回傳內容非馬會 CSV（請確認連結權限或 Apps Script 設定）');
   }
 
+  /* ==================== v2.8 LIVE IN-PLAY (走地) AI ANALYSIS ENGINE ==================== */
+  function analyzeInPlayMatch(scrMatch, bundle) {
+    if (!scrMatch) return null;
+    const p = scrMatch.pools || {};
+    const rr = scrMatch.runningResult || {};
+    const curH = rr.homeScore != null ? Number(rr.homeScore) : 0;
+    const curA = rr.awayScore != null ? Number(rr.awayScore) : 0;
+    const curG = curH + curA;
+    const cH = rr.homeCorner != null ? Number(rr.homeCorner) : null;
+    const cA = rr.awayCorner != null ? Number(rr.awayCorner) : null;
+    const cTot = rr.corner != null ? Number(rr.corner) : (cH != null && cA != null ? cH + cA : null);
+
+    const stUp = String(scrMatch.status || '').toUpperCase();
+    const koMs = Date.parse(String(scrMatch.kickOffTime || ''));
+    const refMs = Date.parse(String(scrMatch.updatedAt || '')) || Date.now();
+    const rawElapsed = isFinite(koMs) ? Math.max(1, Math.round((refMs - koMs) / 60000)) : 45;
+
+    let minute = 45, phaseLabel = '即場中';
+    if (stUp === 'HALFTIME' || stUp === 'FIRSTHALFCOMPLETED') {
+      minute = 45; phaseLabel = '半場休息 (45\')';
+    } else if (stUp.includes('FIRSTHALF')) {
+      minute = Math.max(5, Math.min(44, rawElapsed));
+      phaseLabel = `上半場 (~${minute}')`;
+    } else if (stUp.includes('SECONDHALF')) {
+      minute = Math.max(48, Math.min(86, rawElapsed - 15));
+      phaseLabel = `下半場 (~${minute}')`;
+    } else if (stUp.includes('EXTRA')) {
+      minute = 100; phaseLabel = '加時賽';
+    } else {
+      minute = Math.max(10, Math.min(85, rawElapsed > 55 ? rawElapsed - 15 : rawElapsed));
+      phaseLabel = `即場中 (~${minute}')`;
+    }
+
+    const remMins = Math.max(4, 90 - minute);
+    const remFrac = remMins / 90;
+
+    const home = (scrMatch.homeTeam && (scrMatch.homeTeam.name_ch || scrMatch.homeTeam.name_en)) || '';
+    const away = (scrMatch.awayTeam && (scrMatch.awayTeam.name_ch || scrMatch.awayTeam.name_en)) || '';
+    const tour = (scrMatch.tournament && (scrMatch.tournament.name_ch || scrMatch.tournament.name_en)) || '';
+    const teamDb = (bundle && bundle.team_db) || {};
+    const baseElo = LEAGUE_ELO[tour] || 1450;
+    const hp = teamDb[home] || { en: home, elo: baseElo, form5: 1.35, xg5: 1.35, xga5: 1.35, rest: 6, form_str: 'N/A', src: 'Market-Implied Prior' };
+    const ap = teamDb[away] || { en: away, elo: baseElo, form5: 1.35, xg5: 1.35, xga5: 1.35, rest: 6, form_str: 'N/A', src: 'Market-Implied Prior' };
+
+    // Base remaining-time xG from team strength + game script + corner pressure
+    let baseH = Math.max(0.55, Math.min(2.8, 0.5 * (hp.xg5 + ap.xga5) * 1.06));
+    let baseA = Math.max(0.45, Math.min(2.5, 0.5 * (ap.xg5 + hp.xga5) * 0.94));
+    const scoreDiff = curH - curA;
+    if (scoreDiff === 1) { baseA *= 1.18; baseH *= 1.05; }
+    else if (scoreDiff === -1) { baseH *= 1.18; baseA *= 1.05; }
+    else if (scoreDiff >= 2) { baseH *= 0.90; baseA *= 1.10; }
+    else if (scoreDiff <= -2) { baseA *= 0.90; baseH *= 1.10; }
+
+    let pressureNote = '';
+    if (cH != null && cA != null && (cH + cA) >= 4) {
+      const cDiff = cH - cA;
+      if (cDiff >= 4) {
+        baseH *= 1.16;
+        pressureNote = `🚩 主隊角球大幅壓制 (${cH}-${cA})，進攻攻勢明顯佔優`;
+      } else if (cDiff <= -4) {
+        baseA *= 1.16;
+        pressureNote = `🚩 客隊角球大幅壓制 (${cH}-${cA})，${scoreDiff > 0 ? '落後反撲攻勢極猛！' : '客隊反客為主施壓！'}`;
+      }
+    }
+
+    const remLh = +(Math.max(0.08, Math.min(2.5, baseH * remFrac))).toFixed(2);
+    const remLa = +(Math.max(0.08, Math.min(2.5, baseA * remFrac))).toFixed(2);
+    const mat = buildDcMatrix(remLh, remLa, -0.08);
+
+    // Project final 90m probabilities & Top-3 final scores
+    let pH = 0, pD = 0, pA = 0;
+    const scoreProbs = [];
+    for (let di = 0; di <= MAX_GOALS; di++) {
+      for (let dj = 0; dj <= MAX_GOALS; dj++) {
+        const pr = mat[di][dj];
+        const fh = curH + di, fa = curA + dj;
+        if (fh > fa) pH += pr;
+        else if (fh === fa) pD += pr;
+        else pA += pr;
+        scoreProbs.push([`${fh}-${fa}`, pr]);
+      }
+    }
+    scoreProbs.sort((a, b) => b[1] - a[1]);
+    const topScores = scoreProbs.slice(0, 3).map(([s, pr]) => [s, +(pr * 100).toFixed(1)]);
+
+    // Blend with live HAD Shin market (65% live market / 35% remaining-time Poisson)
+    const hadO = p.HAD && p.HAD.odds;
+    const hadH = hadO && safeFloat(hadO.H), hadD = hadO && safeFloat(hadO.D), hadA = hadO && safeFloat(hadO.A);
+    const hadVig = (hadH && hadD && hadA) ? +calcOverround([hadH, hadD, hadA]).toFixed(1) : 0;
+    const dcProbs = [pH, pD, pA];
+    let liveProbs = dcProbs;
+    if (hadVig > 0) {
+      const sh = devigShin([hadH, hadD, hadA]);
+      const raw = [0, 1, 2].map((i) => 0.65 * sh[i] + 0.35 * dcProbs[i]);
+      const sm = raw[0] + raw[1] + raw[2];
+      liveProbs = raw.map((x) => x / sm);
+    }
+
+    const cands = [];
+    const pushLive = (market, marketType, sel, odds, prob, vig) => {
+      if (!odds || odds <= 1.02) return;
+      const imp = 1 / odds;
+      const ev = (prob * odds - 1) * 100;
+      cands.push({
+        market, marketType, sel, odds, marketVig: vig,
+        prob: +(prob * 100).toFixed(1),
+        imp: +(imp * 100).toFixed(1),
+        ev: +ev.toFixed(2),
+        kelly: kellyPct(prob, odds),
+      });
+    };
+
+    if (hadVig > 0) {
+      pushLive('即場主客和', 'HAD', '主勝 HAD-H', hadH, liveProbs[0], hadVig);
+      pushLive('即場主客和', 'HAD', '和局 HAD-D', hadD, liveProbs[1], hadVig);
+      pushLive('即場主客和', 'HAD', '客勝 HAD-A', hadA, liveProbs[2], hadVig);
+    }
+
+    // Live HIL (Over/Under)
+    const hilO = p.HIL && p.HIL.odds;
+    const hilLine = p.HIL && safeFloat(p.HIL.condition);
+    const hilHi = hilO && safeFloat(hilO.H), hilLo = hilO && safeFloat(hilO.L);
+    const hilVig = (hilLine && hilHi && hilLo) ? +calcOverround([hilHi, hilLo]).toFixed(1) : 0;
+    if (hilVig > 0) {
+      let po = 0, pu = 0;
+      for (let di = 0; di <= MAX_GOALS; di++) {
+        for (let dj = 0; dj <= MAX_GOALS; dj++) {
+          const tot = curG + di + dj;
+          if (tot > hilLine + 1e-5) po += mat[di][dj];
+          else if (tot < hilLine - 1e-5) pu += mat[di][dj];
+        }
+      }
+      const dcO = po / Math.max(1e-6, po + pu);
+      const sh = devigShin([hilHi, hilLo]);
+      const bO = 0.62 * sh[0] + 0.38 * dcO;
+      pushLive('即場入球大細', 'HIL', `入球大 Over ${hilLine}`, hilHi, bO, hilVig);
+      pushLive('即場入球大細', 'HIL', `入球細 Under ${hilLine}`, hilLo, 1 - bO, hilVig);
+    }
+
+    // Live HDC (Asian Handicap — HKJC evaluates on Full-Time 90m Score + HDC_Line)
+    const hdcO = p.HDC && p.HDC.odds;
+    const hdcLine = p.HDC && parseAhLine(p.HDC.condition);
+    const hdcH = hdcO && safeFloat(hdcO.H), hdcA = hdcO && safeFloat(hdcO.A);
+    const hdcVig = (hdcLine !== null && hdcH && hdcA) ? +calcOverround([hdcH, hdcA]).toFixed(1) : 0;
+    if (hdcVig > 0) {
+      const sh = devigShin([hdcH, hdcA]);
+      const frac = Math.abs(hdcLine * 4) % 2;
+      const subLines = Math.abs(frac - 1) < 1e-3 ? [hdcLine - 0.25, hdcLine + 0.25] : [hdcLine];
+      let covH = 0;
+      const w = 1 / subLines.length;
+      for (const sl of subLines) {
+        for (let di = 0; di <= MAX_GOALS; di++) {
+          for (let dj = 0; dj <= MAX_GOALS; dj++) {
+            const diff = ((curH + di) - (curA + dj)) + sl;
+            if (diff > 1e-5) covH += w * mat[di][dj];
+            else if (Math.abs(diff) <= 1e-5) covH += w * mat[di][dj] * 0.5;
+          }
+        }
+      }
+      // Guard against stale line right after a goal: cap DC shift within +-0.08 of live market
+      const bH = Math.max(sh[0] - 0.08, Math.min(sh[0] + 0.08, 0.65 * sh[0] + 0.35 * covH));
+      pushLive('即場讓球盤', 'HDC', 'HDC ' + ahLabel(hdcLine, 'H'), hdcH, bH, hdcVig);
+      pushLive('即場讓球盤', 'HDC', 'HDC ' + ahLabel(hdcLine, 'A'), hdcA, 1 - bH, hdcVig);
+    }
+
+    // Live CHL (Corners Over/Under)
+    const chlO = p.CHL && p.CHL.odds;
+    const chlLine = p.CHL && safeFloat(p.CHL.condition);
+    const chlHi = chlO && safeFloat(chlO.H), chlLo = chlO && safeFloat(chlO.L);
+    const chlVig = (chlLine && chlHi && chlLo) ? +calcOverround([chlHi, chlLo]).toFixed(1) : 0;
+    let projCorners = null;
+    if (chlVig > 0) {
+      const curC = cTot != null ? cTot : Math.round((minute / 90) * 9.5);
+      const pacePer90 = minute >= 15 ? (curC / minute) * 90 : 9.8;
+      const blendedPace = 0.55 * pacePer90 + 0.45 * 9.8;
+      projCorners = +(curC + blendedPace * remFrac * (Math.abs(scoreDiff) === 1 ? 1.12 : 0.96)).toFixed(1);
+      const sh = devigShin([chlHi, chlLo]);
+      const shift = Math.max(-0.06, Math.min(0.06, (projCorners - chlLine) * 0.035));
+      const bO = Math.max(0.12, Math.min(0.88, sh[0] + shift));
+      pushLive('即場角球大細', 'CHL', `角球大 Over ${chlLine}`, chlHi, bO, chlVig);
+      pushLive('即場角球大細', 'CHL', `角球細 Under ${chlLine}`, chlLo, 1 - bO, chlVig);
+    }
+
+    cands.sort((a, b) => b.ev - a.ev);
+    const bestLive = cands[0] || null;
+    const summary = `現時 ${phaseLabel} 比數 ${curH}-${curA}${cTot != null ? `（角球 ${cH ?? '?'}-${cA ?? '?'}，共 ${cTot} 個）` : ''}。` +
+      `剩餘約 ${remMins} 分鐘預期再入球 主${remLh} : 客${remLa}（合共再入 ${(remLh + remLa).toFixed(2)} 球），最熱完場波膽 ${topScores.map((s) => `${s[0]}(${s[1]}%)`).join(' / ')}。` +
+      (pressureNote ? ` ${pressureNote}。` : '');
+
+    const tip = bestLive && bestLive.ev >= 1.5
+      ? `即場值博焦點：${bestLive.sel} @ ${bestLive.odds}（模型估勝率 ${bestLive.prob}% vs 隱含 ${bestLive.imp}%，EV +${bestLive.ev}%，抽水 ${bestLive.marketVig}%）。`
+      : '即場馬會盤口貼近實時泊松分佈，暫未見大幅錯價，建議等臨場水位再回落先出手。';
+
+    return {
+      id: scrMatch.frontEndId || scrMatch.id,
+      matchId: scrMatch.id,
+      tournament: tour,
+      home, away,
+      phaseLabel, minute, remMins,
+      curH, curA, cH, cA, cTot, projCorners,
+      remLh, remLa,
+      probs: liveProbs.map((x) => +(x * 100).toFixed(1)),
+      topScores,
+      pressureNote,
+      summary, tip,
+      candidates: cands,
+      bestLive,
+      pools: p,
+      updatedAt: scrMatch.updatedAt || '',
+    };
+  }
+
+  async function askBoshenInPlay(liveObj, apiKey, customQuestion = '') {
+    if (!apiKey) return { ok: false, error: '未設定 OpenRouter 免費 API Key，請先到「⚙️ 設定」貼上 Key。' };
+    if (getQuotaState().used >= 40) return { ok: false, error: '今日免費 AI 安全額度已達上限 (40/50)。' };
+    const qClean = String(customQuestion || '').trim();
+    const payload = {
+      match: `${liveObj.home} vs ${liveObj.away}`,
+      league: liveObj.tournament,
+      phase: liveObj.phaseLabel,
+      score: `${liveObj.curH}-${liveObj.curA}`,
+      corners: liveObj.cTot != null ? `${liveObj.cH ?? '?'}-${liveObj.cA ?? '?'} (共${liveObj.cTot})` : 'N/A',
+      remaining_mins: liveObj.remMins,
+      remaining_xg: { home: liveObj.remLh, away: liveObj.remLa },
+      live_1x2_prob: liveObj.probs,
+      top_final_scores: liveObj.topScores,
+      projected_corners: liveObj.projCorners,
+      pressure: liveObj.pressureNote,
+      live_markets: (liveObj.candidates || []).slice(0, 8).map((c) => `${c.sel} @ ${c.odds} (勝率${c.prob}%, EV ${c.ev}%)`),
+    };
+    const qPart = qClean ? `\n用戶即場追問：「${qClean}」（請直接針對此問題給予明確建議！）\n` : '';
+    const prompt =
+      '你是香港賽馬會(HKJC)頂尖「走地波」實時量化專家「波神」。請用香港繁體中文（地道爽快港式波經風格）針對呢場進行中賽事做即場拆局，只輸出純JSON物件（不要markdown）：\n' +
+      'JSON 必須包含 4 個字串欄位：\n' +
+      '1. headline (12-22字即場局勢標題)\n' +
+      '2. momentum_read (45-80字現時比數、角球壓制、節奏與反撲/守和局勢拆解)\n' +
+      '3. live_bet_plan (45-80字最抵走地落注策略，講明追邊個盤口/大細/角球定忍手)\n' +
+      '4. trap_warning (25-45字走地最易中伏嘅陷阱盤口或尾段風險)\n' +
+      qPart +
+      '即場數據：\n' + JSON.stringify(payload);
+
+    const customModel = getPref('openrouter_model', '').trim();
+    const model = customModel || 'nvidia/nemotron-3.5-lightning:free';
+    incQuota();
+    const res = await nativeHttp('POST', 'https://openrouter.ai/api/v1/chat/completions', {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + apiKey,
+      'HTTP-Referer': 'https://boshen-fly.app',
+      'X-Title': 'BoshenFly Live In-Play AI v2.8',
+    }, JSON.stringify({
+      model,
+      models: [model, 'nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-26b-a4b-it:free'],
+      messages: [{ role: 'user', content: prompt }],
+      temperature: 0.25,
+      max_tokens: 1200,
+      reasoning: { effort: 'none' },
+    }));
+    if (!res.ok) return { ok: false, error: `OpenRouter 暫時未能回應 (HTTP ${res.status || '網路錯誤'})` };
+    try {
+      const js = JSON.parse(res.body);
+      const msg = (js.choices && js.choices[0] && js.choices[0].message) || {};
+      const rawText = (msg.content && String(msg.content).trim()) ? msg.content : (msg.reasoning || '');
+      const parsed = extractJson(rawText);
+      if (parsed && parsed.momentum_read && parsed.live_bet_plan) {
+        return { ok: true, data: { ...parsed, model: js.model || model, at: new Date().toTimeString().slice(0, 5) } };
+      }
+      return { ok: false, error: 'AI 回傳格式不完整' };
+    } catch (_) {
+      return { ok: false, error: '解析即場 AI 報告失敗' };
+    }
+  }
+
   return {
     b64DecodeUtf8, getPref, setPref, saveFile, readFile, readBundledAsset, nativeHttp,
-    parseCsv, analyzeAll, buildOverview, getQuotaState, checkOpenRouterQuota,
+    parseCsv, analyzeAll, analyzeInPlayMatch, askBoshenInPlay, buildOverview, getQuotaState, checkOpenRouterQuota,
     runOpenRouterAnalysis, pullFromDriveUrl,
     recordOddsTimeline, getMatchTimeline, ingestOddsHistoryCsv, buildSteamRadar,
     recordPredictionsForBacktest, evaluateBacktestFromCsv, evaluateBacktestFromResults, getBacktestStats, getEffectiveWeights,

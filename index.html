@@ -1273,8 +1273,141 @@
 
     function openAiDetailFromScraper(frontEndId) {
       const hit = MATCHES.find((m) => m.id === frontEndId);
-      if (hit) { openModal(hit.id); }
-      else { showToast('此場暫未開齊主客和賠率或已完場，未能進入 AI 拆局'); }
+      if (hit) { openModal(hit.id); return; }
+      const st = SCR ? SCR.getState() : { matches: [] };
+      const scrM = (st.matches || []).find((x) => x.frontEndId === frontEndId || x.id === frontEndId);
+      if (scrM && (SCR.isLiveMatch(scrM) || Object.keys(scrM.pools || {}).length > 0)) {
+        openLiveAiModal(scrM);
+      } else {
+        showToast('此場暫無可用賠率數據，未能進入 AI 拆局');
+      }
+    }
+
+    let CURRENT_LIVE_OBJ = null;
+    let LIVE_AI_CACHE = {};
+
+    function openLiveAiModal(scrMatch) {
+      const liveObj = E.analyzeInPlayMatch(scrMatch, BUNDLE);
+      if (!liveObj) { showToast('未能解析此場走地數據'); return; }
+      CURRENT_LIVE_OBJ = liveObj;
+      DETAIL_CHART_POOL = 'HAD';
+      renderLiveAiModal();
+      document.getElementById('detailModal').classList.add('open');
+    }
+
+    function renderLiveAiModal() {
+      const lv = CURRENT_LIVE_OBJ;
+      if (!lv) return;
+      const aiRes = LIVE_AI_CACHE[lv.id] || null;
+      const scrRecs = SCR ? SCR.getMatchHistory(lv.matchId || lv.id) : [];
+
+      document.getElementById('mMeta').textContent = `🔴 走地實時拆局 · ${lv.id} · ${lv.tournament} · ${lv.phaseLabel}`;
+      document.getElementById('mTitle').textContent = `${lv.home} ${lv.curH} - ${lv.curA} ${lv.away}`;
+
+      const aiHtml = aiRes ? `
+        <div style="font-weight:900;font-size:13px;color:var(--outline);margin-top:7px;">🔥 ${aiRes.headline || '波神走地即場拆局'}</div>
+        <div style="font-size:12px;line-height:1.6;margin-top:4px;">
+          <div><b>⚡ 場上局勢與角球節奏：</b>${aiRes.momentum_read}</div>
+          <div style="color:#198241;margin-top:3px;"><b>🎯 走地實戰策略：</b>${aiRes.live_bet_plan}</div>
+          <div style="color:#B85200;margin-top:3px;"><b>⚠️ 尾段陷阱提示：</b>${aiRes.trap_warning}</div>
+        </div>
+        <div style="font-size:10.5px;color:var(--muted);margin-top:4px;">模型：${aiRes.model} · ${aiRes.at}</div>`
+        : `<div style="font-size:11.5px;color:var(--muted);margin-top:5px;">按右方按鈕由免費 AI 即時結合現時比數、角球壓制同 8 大即場賠率做深度走地拆局！</div>`;
+
+      document.getElementById('mBody').innerHTML = `
+        <div class="speech-card" style="margin-top:0;background:linear-gradient(135deg,#FFF0F5 0%,#FFFDF2 100%);border-color:#FF8FA3;">
+          <div class="speech-head">
+            <div class="speech-title" style="color:#C9184A;">🔴 實時走地量化分析（剩約 ${lv.remMins} 分鐘）</div>
+            <span class="live-pill">${lv.phaseLabel}</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px;" class="tnum">
+            <span class="score-pill">比數 ${lv.curH} - ${lv.curA}</span>
+            ${lv.cTot != null ? `<span class="corner-pill">🚩 角球 ${lv.cH ?? '?'}-${lv.cA ?? '?'} (共${lv.cTot})</span>` : ''}
+            ${lv.projCorners != null ? `<span class="badge b-A">預測完場角球 ${lv.projCorners}</span>` : ''}
+          </div>
+          ${lv.pressureNote ? `<div class="conflict-strip" style="margin:4px 0 6px 0;"><span>${lv.pressureNote}</span></div>` : ''}
+          <div style="font-size:12px;line-height:1.58;">
+            <div><b>📊 即場推演：</b>${lv.summary}</div>
+            <div style="margin-top:4px;color:var(--sky-dark);"><b>🎯 量化焦點：</b>${lv.tip}</div>
+          </div>
+          <div class="pbar-wrap">
+            <div class="pbar">
+              <div class="pbar-h" style="width:${lv.probs[0]}%"></div>
+              <div class="pbar-d" style="width:${lv.probs[1]}%"></div>
+              <div class="pbar-a" style="width:${lv.probs[2]}%"></div>
+            </div>
+            <div class="pbar-labels tnum">
+              <span>主勝 ${lv.probs[0]}%</span>
+              <span>和局 ${lv.probs[1]}%</span>
+              <span>客勝 ${lv.probs[2]}%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="set-card" style="margin-top:10px;padding:12px;border-color:var(--outline);background:linear-gradient(135deg,#FFFDF2 0%,#F2FAFF 100%);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span style="font-weight:900;font-size:13px;color:var(--outline);">💬 問波神 · 走地實時免費 AI 拆局</span>
+            <button class="btn btn-pink btn-xs" id="btnAskLiveAi" onclick="askBoshenLiveNow()">${aiRes ? '🔄 重新分析' : '✨ 即場拆呢場'}</button>
+          </div>
+          <div style="display:flex;gap:6px;margin-top:8px;">
+            <input id="inpAskLiveQ" class="search-input" style="padding:7px 11px;font-size:12px;" type="text" placeholder="即場追問：例如「尾段追角球大定細？」「落後嗰隊追唔追到和？」" />
+            <button class="btn btn-sky btn-xs" style="flex-shrink:0;" onclick="askBoshenLiveNow()">追問</button>
+          </div>
+          <div id="askLiveBox">${aiHtml}</div>
+        </div>
+
+        <div class="set-card" style="margin-top:10px;padding:12px;">
+          <div style="font-weight:900;font-size:13px;color:var(--outline);margin-bottom:6px;">🎯 即場盤口 EV 排序（主客和 / 讓球 / 大細 / 角球）</div>
+          ${(lv.candidates || []).length ? lv.candidates.slice(0, 10).map((c) => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #E9F3FA;font-size:12px;" class="tnum">
+              <div>
+                <b>${c.sel}</b> <span style="color:var(--muted);">@ ${c.odds}</span>
+                <div style="font-size:10.5px;color:var(--muted);">${c.market} · 抽水 ${c.marketVig}%</div>
+              </div>
+              <div style="text-align:right;font-weight:900;color:${c.ev > 0 ? '#D43059' : 'var(--muted)'};">
+                <div>EV ${c.ev >= 0 ? '+' : ''}${c.ev}%</div>
+                <div style="font-size:10.5px;color:var(--muted);font-weight:700;">勝率 ${c.prob}% (隱含 ${c.imp}%)</div>
+              </div>
+            </div>`).join('') : '<div style="font-size:12px;color:var(--muted);">目前暫無開放即場盤口</div>'}
+        </div>
+
+        <div class="set-card" style="margin-top:10px;padding:12px;">
+          <div style="font-weight:900;font-size:13px;color:var(--outline);margin-bottom:6px;">📈 即場賠率水位走勢</div>
+          <div class="chips" style="margin-bottom:6px;">
+            ${[['HAD','主客和'],['HDC','讓球'],['HIL','入球大細'],['CHL','角球']].map(([code, lbl]) => `<button class="chip ${DETAIL_CHART_POOL === code ? 'active' : ''}" onclick="DETAIL_CHART_POOL='${code}';renderLiveAiModal()">${lbl}</button>`).join('')}
+          </div>
+          <div>${SCR ? SCR.renderPoolChartSvg(scrRecs, DETAIL_CHART_POOL) : ''}</div>
+        </div>`;
+    }
+
+    async function askBoshenLiveNow() {
+      const lv = CURRENT_LIVE_OBJ;
+      if (!lv) return;
+      const orKey = E.getPref('openrouter_key', '').trim();
+      if (!orKey) {
+        showToast('請先到「⚙️ 設定」貼上 OpenRouter 免費 API Key 🐷');
+        closeModal();
+        switchTab('settings');
+        return;
+      }
+      const btn = document.getElementById('btnAskLiveAi');
+      const box = document.getElementById('askLiveBox');
+      const customQ = (document.getElementById('inpAskLiveQ')?.value || '').trim();
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ 走地分析中...'; }
+      if (box) box.innerHTML = `<div style="font-size:12px;color:#C9184A;font-weight:800;margin-top:6px;">🔴 波神正在結合實時比數 (${lv.curH}-${lv.curA}) 與角球節奏深度拆局...</div>`;
+      try {
+        const res = await E.askBoshenInPlay(lv, orKey, customQ);
+        if (res.ok) {
+          LIVE_AI_CACHE[lv.id] = res.data;
+          renderLiveAiModal();
+          showToast('🔴 波神走地實時 AI 拆局完成！');
+        } else {
+          if (box) box.innerHTML = `<div style="font-size:12px;color:#D43059;font-weight:800;margin-top:6px;">⚠️ ${res.error}</div>`;
+          showToast('⚠️ ' + res.error);
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '🔄 重新分析'; }
+      }
     }
 
     function filteredScraperMatches() {
