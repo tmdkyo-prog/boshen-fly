@@ -1,0 +1,40 @@
+name: Update HKJC Live Odds (Every 30m)
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hkjc-odds-update
+  cancel-in-progress: true
+
+jobs:
+  scrape-and-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Scrape live HKJC odds & update Steam Radar history
+        run: python3 scripts/update_odds.py
+
+      - name: Commit & push updated data
+        run: |
+          git config user.name "boshen-bot[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/live_odds_latest.csv data/odds_history.csv data/scraper_snapshot.json data/meta.json
+          if git diff --cached --quiet; then
+            echo "No odds changes."
+          else
+            git commit -m "chore(odds): auto-update HKJC odds $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git push
+          fi
