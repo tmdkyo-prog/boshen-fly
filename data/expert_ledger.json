@@ -1,0 +1,35 @@
+{
+  "version": "2.6",
+  "name": "波神自主投注專家 AI",
+  "updatedAt": "2026-12-13T00:16:00+08:00",
+  "initialBankroll": 10000.0,
+  "cash": 10000.0,
+  "strategy": {
+    "minEv": 2.5,
+    "minProb": 40.0,
+    "maxOdds": 3.6,
+    "kellyScale": 1.0,
+    "dailyCapPct": 15.0,
+    "maxPending": 6,
+    "preferMarkets": ["HDC", "HIL"],
+    "avoidLeagues": [],
+    "marketWeights": {
+      "HAD": 1.0,
+      "HDC": 1.1,
+      "HIL": 1.05,
+      "HHA": 1.0,
+      "FHA": 0.95
+    },
+    "modeLabel": "穩健平衡模式"
+  },
+  "summaryText": "專家帳戶已啟動（初始本金 HK$10,000），雲端每 30 分鐘自動掃描馬會賽前盤口，嚴選低抽水正期望值 (+EV) 場次並於完場後自動結算及總結經驗反饋；你亦可按下方按鈕即時執行一次專家巡盤！",
+  "lessons": [
+    {
+      "at": "2026-12-13 00:16",
+      "type": "INIT",
+      "title": "🚀 波神自主投注專家正式上線",
+      "detail": "初始本金 HK$10,000，採用 1/4 凱利注碼紀律、每日上限 15%，優先揀選低抽水讓球盤 (HDC) 及入球大細 (HIL)，賽後自動按實戰 ROI 動態調整策略。"
+    }
+  ],
+  "bets": []
+}

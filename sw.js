@@ -1,4 +1,4 @@
-const CACHE_NAME = 'boshen-fly-v2.5';
+const CACHE_NAME = 'boshen-fly-v2.6';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const STATIC_ASSETS = [
   './sim_bet.js',
   './share_card.js',
   './hkjc_scraper.js',
+  './expert_agent.js',
   './manifest.webmanifest',
   './mascot.png',
   './lulu_kick.png',
