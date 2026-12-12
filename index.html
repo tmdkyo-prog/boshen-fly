@@ -1673,8 +1673,45 @@
       const capPctUsed = Math.min(100, Math.round((an.todayStake / Math.max(1, an.dailyCapAmt)) * 100));
       const overCap = an.todayStake > an.dailyCapAmt;
 
-      const resBadge = (code, label, status) => {
-        if (status === 'PENDING') return `<span class="badge b-S">⏳ ${label || '待結算'}</span>`;
+      const getLiveMatchBadge = (item) => {
+        if (!item) return '<span class="badge b-S">⏰ 未開賽</span>';
+        const fid = item.frontEndId;
+        const scrM = SCR && (SCR.getState().matches || []).find((x) => x.frontEndId === fid || x.id === fid);
+        const rawR = (LAST_RAW_ROWS || []).find((r) => r.FrontEndID === fid);
+        const stUp = String((scrM && scrM.status) || (rawR && rawR.Status) || '').toUpperCase();
+        const rr = scrM && scrM.runningResult;
+        const liveScore = (rr && rr.homeScore != null) ? ` ${rr.homeScore}-${rr.awayScore}` : (rawR && rawR.Score ? ` ${rawR.Score}` : '');
+
+        if (stUp.includes('FIRSTHALF') || stUp === 'HALFTIME' || stUp.includes('SECONDHALF') || stUp.includes('INPLAY') || stUp.includes('EXTRA') || stUp.includes('PENALTY')) {
+          const lbl = SCR ? SCR.liveStatusLabel(scrM || { status: stUp }) : '進行中';
+          return `<span class="live-pill">🔴 ${lbl}${liveScore}</span>`;
+        }
+        if (stUp === 'DEFINED' || stUp === 'COMPLETED' || stUp === 'FULLTIME' || stUp === 'FT') {
+          return `<span class="badge b-warn">🏁 已完場${liveScore} (待結算)</span>`;
+        }
+        const koStr = String(item.kickoff || '').trim().replace(' ', 'T');
+        const koMs = koStr ? Date.parse(koStr.includes('+') || koStr.endsWith('Z') ? koStr : (koStr.length === 16 ? koStr + ':00+08:00' : koStr + '+08:00')) : NaN;
+        if (isFinite(koMs)) {
+          const diffMin = (Date.now() - koMs) / 60000;
+          if (diffMin < 0) {
+            const hrs = Math.floor(-diffMin / 60);
+            const mins = Math.floor(-diffMin % 60);
+            const cd = hrs >= 24 ? '' : (hrs > 0 ? ` · ${hrs}h${mins}m` : ` · ${mins}m`);
+            return `<span class="badge b-A">⏰ 未開賽${cd}</span>`;
+          }
+          if (diffMin < 120) {
+            return `<span class="live-pill">🔴 進行中 (${Math.min(90, Math.max(1, Math.round(diffMin)))}')${liveScore}</span>`;
+          }
+          return `<span class="badge b-warn">🏁 已完場 (待結算)</span>`;
+        }
+        return '<span class="badge b-A">⏰ 未開賽</span>';
+      };
+
+      const resBadge = (code, label, status, item = null) => {
+        if (status === 'PENDING') {
+          if (item && item.betType !== 'PARLAY') return getLiveMatchBadge(item);
+          return `<span class="badge b-S">⏳ ${label || '待結算'}</span>`;
+        }
         if (code === 'WIN') return `<span class="badge b-win">🎉 ${label || '全贏'}</span>`;
         if (code === 'HALF_WIN') return `<span class="badge b-win">✨ ${label || '贏半'}</span>`;
         if (code === 'PUSH') return `<span class="badge b-push">🤝 ${label || '走盤退本'}</span>`;
@@ -1707,7 +1744,7 @@
                   <div class="parlay-leg-row">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                       <div><b>${leg.frontEndId}</b> ${leg.home} vs ${leg.away}</div>
-                      ${resBadge(leg.resultCode, leg.scoreStr ? `${leg.scoreStr} ${leg.resultLabel}` : leg.resultLabel, leg.status)}
+                      ${resBadge(leg.resultCode, leg.scoreStr ? `${leg.scoreStr} ${leg.resultLabel}` : leg.resultLabel, leg.status, leg)}
                     </div>
                     <div style="font-size:11.5px;color:var(--sky-dark);font-weight:900;margin-top:2px;" class="tnum">
                       ${leg.sel} @ ${leg.odds}
@@ -1740,7 +1777,7 @@
           <div class="match-card" style="cursor:default;">
             <div class="mc-top">
               <span>${b.frontEndId} · ${b.tournament} · 下注 ${b.placedAt.slice(5)}</span>
-              ${resBadge(b.resultCode, b.resultLabel, b.status)}
+              ${resBadge(b.resultCode, b.resultLabel, b.status, b)}
             </div>
             <div class="mc-teams">
               <div class="teams-name">${b.home}<span class="vs-dot">vs</span>${b.away}</div>
@@ -1957,7 +1994,7 @@
                         <div class="parlay-leg-row">
                           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                             <div><b>${leg.frontEndId}</b> ${leg.home} vs ${leg.away}</div>
-                            ${resBadge(leg.resultCode, leg.scoreStr ? `${leg.scoreStr} ${leg.resultLabel}` : leg.resultLabel, leg.status)}
+                            ${resBadge(leg.resultCode, leg.scoreStr ? `${leg.scoreStr} ${leg.resultLabel}` : leg.resultLabel, leg.status, leg)}
                           </div>
                           <div style="font-size:11.5px;color:var(--sky-dark);font-weight:900;margin-top:2px;" class="tnum">
                             ${leg.sel} @ ${leg.odds} <span style="color:#D43059;">(EV +${leg.ev}%)</span>
@@ -1980,7 +2017,7 @@
               <div class="match-card" style="cursor:default;">
                 <div class="mc-top">
                   <span>🤖 單注 · ${b.frontEndId} · ${b.tournament} · ${String(b.placedAt || '').slice(5)}</span>
-                  ${resBadge(b.resultCode, b.resultLabel, b.status)}
+                  ${resBadge(b.resultCode, b.resultLabel, b.status, b)}
                 </div>
                 <div class="mc-teams">
                   <div class="teams-name">${b.home}<span class="vs-dot">vs</span>${b.away}</div>
@@ -2061,14 +2098,17 @@
           </div>`)}`;
     }
 
-    function runExpertNow() {
+    async function runExpertNow() {
       if (!EXP) return;
       if (!MATCHES.length) { showToast('請先刷新雲端最新賠率 ⚽'); return; }
-      const r = EXP.runAutoCycle(MATCHES, LAST_RAW_ROWS, RECENT_RESULTS);
+      setStatus('🤖 專家正在巡盤、向 ESPN 核對完場賽果並更新經驗...', 'running');
+      const r = await EXP.runAutoCycle(MATCHES, LAST_RAW_ROWS, RECENT_RESULTS);
       render();
       if (r.settledCount > 0 || r.placedCount > 0) {
+        setStatus(`🤖 專家巡盤完成 (${nowTimeStr()})`, 'done');
         celebrateCompletion(`🤖 專家巡盤完成！結算 ${r.settledCount} 注 · 新落單注 ${r.placedSingles || 0} ＋ 多串 ${r.placedParlays || 0}！`);
       } else {
+        setStatus(`🤖 專家巡盤完成 (${nowTimeStr()})`, 'done');
         showToast('🤖 專家已巡盤完畢：暫無新完場或達標未落注賽事（嚴守紀律中）');
       }
     }

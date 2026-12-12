@@ -506,9 +506,96 @@ window.BoshenExpert = (function () {
     return bestOpt;
   }
 
-  function runAutoCycle(matches, csvRows, recentResults) {
+  const LEAGUE_TO_ESPN = {
+    '歐洲聯賽冠軍盃': 'uefa.champions', '歐霸盃': 'uefa.europa', '歐洲協會聯賽': 'uefa.europa.conf',
+    '英格蘭超級聯賽': 'eng.1', '英格蘭冠軍聯賽': 'eng.2', '英格蘭甲組聯賽': 'eng.3', '英格蘭乙組聯賽': 'eng.4',
+    '英格蘭足總盃': 'eng.fa', '英格蘭聯賽盃': 'eng.league_cup',
+    '西班牙甲組聯賽': 'esp.1', '西班牙乙組聯賽': 'esp.2', '德國甲組聯賽': 'ger.1', '德國乙組聯賽': 'ger.2',
+    '意大利甲組聯賽': 'ita.1', '意大利乙組聯賽': 'ita.2', '法國甲組聯賽': 'fra.1', '法國乙組聯賽': 'fra.2',
+    '荷蘭甲組聯賽': 'ned.1', '葡萄牙超級聯賽': 'por.1', '土耳其超級聯賽': 'tur.1', '蘇格蘭超級聯賽': 'sco.1',
+    '挪威超級聯賽': 'nor.1', '瑞典超級聯賽': 'swe.1', '丹麥超級聯賽': 'den.1', '比利時甲組聯賽': 'bel.1',
+    '奧地利甲組聯賽': 'aut.1', '瑞士超級聯賽': 'sui.1', '日本職業聯賽': 'jpn.1', '澳洲職業聯賽': 'aus.1',
+    '美國職業聯賽': 'usa.1', '沙特職業聯賽': 'ksa.1', '亞冠精英盃': 'afc.champions',
+  };
+
+  function parseKickoffMs(ko) {
+    if (!ko) return NaN;
+    const s = String(ko).trim().replace(' ', 'T');
+    return Date.parse(s.includes('+') || s.endsWith('Z') ? s : (s.length === 16 ? s + ':00+08:00' : s + '+08:00'));
+  }
+
+  async function settleFromEspnLive(ledger) {
+    const overdue = [];
+    const nowMs = Date.now();
+    for (const b of ledger.bets) {
+      if (b.status !== 'PENDING') continue;
+      if (b.betType === 'PARLAY') {
+        for (const leg of (b.legs || [])) {
+          if (leg.status === 'PENDING') {
+            const ko = parseKickoffMs(leg.kickoff);
+            if (!isFinite(ko) || nowMs >= ko + 100 * 60000) overdue.push({ bet: b, leg });
+          }
+        }
+      } else {
+        const ko = parseKickoffMs(b.kickoff);
+        if (!isFinite(ko) || nowMs >= ko + 100 * 60000) overdue.push({ bet: b, leg: null });
+      }
+    }
+    if (!overdue.length) return [];
+
+    const queries = new Map();
+    for (const { bet, leg } of overdue) {
+      const target = leg || bet;
+      const slug = LEAGUE_TO_ESPN[target.tournament];
+      if (!slug) continue;
+      const dMatch = String(target.kickoff || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (!dMatch) continue;
+      const baseDt = new Date(Date.UTC(+dMatch[1], +dMatch[2] - 1, +dMatch[3]));
+      for (const offset of [-1, 0]) {
+        const dt = new Date(baseDt.getTime() + offset * 86400000);
+        const ymd = dt.toISOString().slice(0, 10).replace(/-/g, '');
+        queries.set(`${slug}|${ymd}`, { slug, ymd });
+      }
+    }
+    if (!queries.size) return [];
+
+    const espnResults = [];
+    for (const { slug, ymd } of queries.values()) {
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=${ymd}`;
+      const res = await E.nativeHttp('GET', url, {});
+      if (!res.ok) continue;
+      try {
+        const js = JSON.parse(res.body);
+        for (const ev of (js.events || [])) {
+          const comp = ev.competitions && ev.competitions[0];
+          if (!comp || !(comp.status && comp.status.type && comp.status.type.completed)) continue;
+          const hc = (comp.competitors || []).find((c) => c.homeAway === 'home');
+          const ac = (comp.competitors || []).find((c) => c.homeAway === 'away');
+          if (!hc || !ac) continue;
+          const hg = parseInt(hc.score, 10), ag = parseInt(ac.score, 10);
+          if (!isFinite(hg) || !isFinite(ag)) continue;
+          let htH = null, htA = null;
+          if (hc.linescores && hc.linescores[0] && ac.linescores && ac.linescores[0]) {
+            htH = parseInt(hc.linescores[0].value, 10);
+            htA = parseInt(ac.linescores[0].value, 10);
+          }
+          espnResults.push({
+            home: hc.team && (hc.team.displayName || hc.team.shortDisplayName),
+            away: ac.team && (ac.team.displayName || ac.team.shortDisplayName),
+            hg, ag, htH: isFinite(htH) ? htH : null, htA: isFinite(htA) ? htA : null,
+          });
+        }
+      } catch (_) {}
+    }
+    if (!espnResults.length) return [];
+    return settlePending(ledger, [], espnResults);
+  }
+
+  async function runAutoCycle(matches, csvRows, recentResults) {
     const ledger = loadLedger();
-    const settledNow = settlePending(ledger, csvRows, recentResults);
+    let settledNow = settlePending(ledger, csvRows, recentResults);
+    const espnSettled = await settleFromEspnLive(ledger);
+    if (espnSettled.length) settledNow = settledNow.concat(espnSettled);
     reflectAndEvolve(ledger, settledNow);
 
     const strat = ledger.strategy;
@@ -529,11 +616,15 @@ window.BoshenExpert = (function () {
     }
     const avoidLeagues = new Set(strat.avoidLeagues || []);
     const mw = strat.marketWeights || {};
+    const nowMs = Date.now();
 
     const singlePicks = [];
     const parlayPool = [];
     for (const m of (matches || [])) {
       if (existingIds.has(m.id) || avoidLeagues.has(m.tournament)) continue;
+      // Strict future-kickoff guard: never bet on matches already kicked off or within 15 mins!
+      const koMs = parseKickoffMs(m.kickoff);
+      if (isFinite(koMs) && koMs < nowMs + 15 * 60000) continue;
       const pool = (m.allCandidates || m.candidates || []).filter((c) => c && c.eligible !== false);
       let bestS = null, bestSSc = -1e9;
       let bestP = null, bestPSc = -1e9;

@@ -344,6 +344,7 @@ RESULT_LEAGUES = [
     "eng.1", "eng.2", "eng.3", "eng.fa", "eng.league_cup",
     "esp.1", "esp.2", "ger.1", "ger.2", "ita.1", "ita.2",
     "fra.1", "fra.2", "ned.1", "por.1", "tur.1", "sco.1",
+    "bel.1", "nor.1", "swe.1", "den.1", "aut.1", "sui.1",
     "jpn.1", "aus.1", "usa.1", "ksa.1", "afc.champions",
 ]
 
