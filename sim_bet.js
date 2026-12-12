@@ -42,6 +42,10 @@ window.HKJCSimBet = (function () {
     '日本天皇盃': 'jpn.1',
     '澳洲職業聯賽': 'aus.1',
     '埃及超級聯賽': 'egy.1',
+    '蘇格蘭超級聯賽': 'sco.1',
+    '沙特職業聯賽': 'ksa.1',
+    '美國職業聯賽': 'usa.1',
+    '南韓職業聯賽': 'kor.1',
   };
 
   // Standard HKJC All-Up Formulas (code -> combination sizes k[])
@@ -368,8 +372,12 @@ window.HKJCSimBet = (function () {
     if (leg.marketType === 'HAD' || leg.marketType === 'FHA') {
       const won = (leg.side === 'H' && hg > ag) || (leg.side === 'D' && hg === ag) || (leg.side === 'A' && ag > hg);
       if (won) { factor = odds; code = 'WIN'; label = '全贏'; }
-    } else if (leg.marketType === 'HIL' || leg.marketType === 'CHL') {
-      const tot = hg + ag;
+    } else if (leg.marketType === 'HHA') {
+      const diff = (hg + Number(leg.line || 0)) - ag;
+      const won = (leg.side === 'H' && diff > 1e-5) || (leg.side === 'D' && Math.abs(diff) <= 1e-5) || (leg.side === 'A' && diff < -1e-5);
+      if (won) { factor = odds; code = 'WIN'; label = '全贏'; }
+    } else if (leg.marketType === 'HIL' || leg.marketType === 'CHL' || leg.marketType === 'HLH' || leg.marketType === 'HLA') {
+      const tot = leg.marketType === 'HLH' ? hg : (leg.marketType === 'HLA' ? ag : (hg + ag));
       const line = Number(leg.line);
       if (Math.abs(tot - line) < 1e-5) {
         factor = 1.0; code = 'PUSH'; label = '走盤退本';
@@ -525,7 +533,7 @@ window.HKJCSimBet = (function () {
    * 1. Completed match scores inside latest HKJC CSV
    * 2. Live ESPN Scoreboard API
    */
-  async function autoSettlePendingBets(csvRows) {
+  async function autoSettlePendingBets(csvRows, recentResults = []) {
     const st = loadState();
     const pendingItems = collectPendingMatchItems(st);
     if (!pendingItems.length) return { state: st, settledCount: 0, settledBets: [] };
@@ -569,6 +577,33 @@ window.HKJCSimBet = (function () {
         } else {
           applyScoreToSingleBet(st, bet, vals[0], vals[1], '馬會 CSV 自動結算');
           if (lblSuffix) bet.scoreStr += lblSuffix;
+          settledBetIds.add(bet.betId);
+        }
+      }
+    }
+
+    // Step 1.5: Cloud recent_results.json (fast zero-CORS settlement, includes half-time FHA!)
+    if (Array.isArray(recentResults) && recentResults.length) {
+      const cloudItems = collectPendingMatchItems(st).filter(({ bet, leg }) => (leg || bet).marketType !== 'CHL');
+      for (const { bet, leg } of cloudItems) {
+        if (bet.status !== 'PENDING') continue;
+        const target = leg || bet;
+        if (leg && leg.status !== 'PENDING') continue;
+        const hit = recentResults.find((ev) => teamMatch(ev.home, target.homeEn) && teamMatch(ev.away, target.awayEn));
+        if (!hit) continue;
+        const isFha = target.marketType === 'FHA';
+        const gH = isFha ? hit.htH : hit.hg;
+        const gA = isFha ? hit.htA : hit.ag;
+        if (gH == null || gA == null || !isFinite(gH) || !isFinite(gA)) continue;
+        const suffix = isFha ? '半場' : '';
+        if (leg) {
+          const res = evaluateLegResult(leg, gH, gA);
+          leg.status = 'SETTLED'; leg.scoreStr = `${gH}-${gA}${suffix}`;
+          leg.factor = res.factor; leg.resultCode = res.code; leg.resultLabel = res.label; leg.settledBy = '雲端賽果';
+          if (evaluateParlaySettlement(st, bet, '雲端賽果自動結算')) settledBetIds.add(bet.betId);
+        } else {
+          applyScoreToSingleBet(st, bet, gH, gA, '雲端賽果自動結算');
+          if (suffix) bet.scoreStr += suffix;
           settledBetIds.add(bet.betId);
         }
       }
@@ -977,6 +1012,9 @@ window.HKJCSimBet = (function () {
     if (marketType === 'HIL') return side === 'OVER' ? f(r.HIL_High) : f(r.HIL_Low);
     if (marketType === 'FHA') return side === 'H' ? f(r.FHA_H) : side === 'D' ? f(r.FHA_D) : f(r.FHA_A);
     if (marketType === 'CHL') return side === 'OVER' ? f(r.CHL_High) : f(r.CHL_Low);
+    if (marketType === 'HHA') return side === 'H' ? f(r.HHA_H) : side === 'D' ? f(r.HHA_D) : f(r.HHA_A);
+    if (marketType === 'HLH') return side === 'OVER' ? f(r.HLH_High) : f(r.HLH_Low);
+    if (marketType === 'HLA') return side === 'OVER' ? f(r.HLA_High) : f(r.HLA_Low);
     return null;
   }
 
@@ -1047,13 +1085,34 @@ window.HKJCSimBet = (function () {
     const sum = getSummary(st);
     const settledAsc = st.bets.filter((b) => b.status === 'SETTLED').slice().reverse();
 
-    // Equity Curve points
+    // Equity Curve points + Max Drawdown + Streak
     let running = st.initialBankroll;
+    let peak = running;
+    let maxDdAmt = 0;
+    let maxDdPct = 0;
     const equityCurve = [{ label: '起始', equity: +running.toFixed(1) }];
     settledAsc.forEach((b, idx) => {
       running += Number(b.profit || 0);
+      if (running > peak) peak = running;
+      const ddAmt = peak - running;
+      const ddPct = peak > 0 ? (ddAmt / peak) * 100 : 0;
+      if (ddAmt > maxDdAmt) maxDdAmt = ddAmt;
+      if (ddPct > maxDdPct) maxDdPct = ddPct;
       equityCurve.push({ label: '#' + (idx + 1), equity: +running.toFixed(1) });
     });
+
+    // Current win/loss streak (ignoring pushes)
+    let streakCount = 0;
+    let streakType = null;
+    for (let i = settledAsc.length - 1; i >= 0; i--) {
+      const rc = settledAsc[i].resultCode;
+      if (rc === 'PUSH') continue;
+      const isW = rc === 'WIN' || rc === 'HALF_WIN';
+      if (streakType === null) { streakType = isW ? 'W' : 'L'; streakCount = 1; }
+      else if ((isW && streakType === 'W') || (!isW && streakType === 'L')) streakCount++;
+      else break;
+    }
+    const streakLabel = streakCount > 0 ? (streakType === 'W' ? `🔥 ${streakCount} 連勝` : `🧊 ${streakCount} 連負`) : '暫無';
 
     // Breakdown by Market Type & AI Tier
     const byMarketMap = {};
@@ -1067,7 +1126,7 @@ window.HKJCSimBet = (function () {
       g.stake += Number(b.stake || 0);
       g.profit += Number(b.profit || 0);
     };
-    const mLabels = { HAD: '主客和', HDC: '讓球盤', HIL: '入球大細', FHA: '半場', CHL: '角球', PARLAY: '多串過關' };
+    const mLabels = { HAD: '主客和', HDC: '讓球盤', HIL: '入球大細', FHA: '半場', CHL: '角球', HHA: '讓球主客和', HLH: '主隊入球', HLA: '客隊入球', PARLAY: '多串過關' };
     for (const b of settledAsc) {
       const mk = b.betType === 'PARLAY' ? 'PARLAY' : (b.marketType || 'HAD');
       bump(byMarketMap, mLabels[mk] || mk, b);
@@ -1098,14 +1157,54 @@ window.HKJCSimBet = (function () {
     const risk = checkRiskAlerts([], 0, st);
     return {
       equityCurve,
+      maxDrawdownAmt: +maxDdAmt.toFixed(1),
+      maxDrawdownPct: +maxDdPct.toFixed(1),
+      streakLabel,
       byMarket: finalize(byMarketMap),
-      byTier: finalize(byTierMap),
+      byTier: finalize(byTierMap).sort((a, b) => a.key.localeCompare(b.key)),
       clv: { trackedCount: clvs.length, avgClvPct, beatRatePct },
       todayStake: risk.todayStake,
       dailyCapAmt: risk.dailyCapAmt,
       dailyCapPct: risk.dailyCapPct,
       summary: sum,
     };
+  }
+
+  function exportBackupJson() {
+    const simState = loadState();
+    let backtest = null;
+    try { backtest = JSON.parse(E.readFile('model_backtest_v2.json') || 'null'); } catch (_) {}
+    const prefs = {
+      daily_cap_pct: E.getPref('daily_cap_pct', '15'),
+      auto_calibrate: E.getPref('auto_calibrate', 'true'),
+      openrouter_model: E.getPref('openrouter_model', ''),
+      scraper_watchlist: E.getPref('scraper_watchlist', ''),
+    };
+    return JSON.stringify({
+      app: 'BoshenFly',
+      version: '2.5',
+      exportedAt: nowTs(),
+      simState,
+      backtest,
+      prefs,
+    }, null, 2);
+  }
+
+  function importBackupJson(jsonText) {
+    const obj = JSON.parse(jsonText);
+    if (!obj || obj.app !== 'BoshenFly' || !obj.simState || !Array.isArray(obj.simState.bets)) {
+      throw new Error('備份檔格式不正確（非波神帶你飛 JSON 備份）');
+    }
+    saveState(obj.simState);
+    if (obj.backtest && obj.backtest.stats) {
+      E.saveFile('model_backtest_v2.json', JSON.stringify(obj.backtest));
+    }
+    if (obj.prefs && typeof obj.prefs === 'object') {
+      for (const [k, v] of Object.entries(obj.prefs)) {
+        if (v !== undefined && v !== null) E.setPref(k, String(v));
+      }
+    }
+    return { betsCount: obj.simState.bets.length, equity: getSummary(obj.simState).equity };
   }
 
   return {
@@ -1115,5 +1214,6 @@ window.HKJCSimBet = (function () {
     setCustomBankroll, placeBet, placeParlayBet, cancelPendingBet,
     evaluateLegResult, calculateHkjcPayout, settleBetManual, autoSettlePendingBets, getSummary,
     recommendDailyBestTickets, updateClvFromCsv, checkRiskAlerts, getAnalytics,
+    exportBackupJson, importBackupJson,
   };
 })();

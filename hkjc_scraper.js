@@ -451,7 +451,74 @@
 
   function getMatchHistory(matchId) {
     const map = loadHistoryMap();
-    return map[matchId] || [];
+    if (map[matchId] && map[matchId].length) return map[matchId];
+    // Also check by frontEndId if caller passed frontEndId
+    const m = (STATE.matches || []).find((x) => x.id === matchId || x.frontEndId === matchId);
+    if (m && map[m.id] && map[m.id].length) return map[m.id];
+    if (m && map[m.frontEndId] && map[m.frontEndId].length) return map[m.frontEndId];
+    return [];
+  }
+
+  // Hydrate 8-pool scraper history directly from cloud data/odds_history.csv (fixes Web PWA charts!)
+  function ingestHistoryCsv(csvText) {
+    if (!csvText || !E() || !E().parseCsv) return 0;
+    const rows = E().parseCsv(csvText, false);
+    if (!rows.length) return 0;
+    const map = loadHistoryMap();
+    const num = (v) => { const n = parseFloat(v); return isFinite(n) && n > 1 ? n : null; };
+    const mkPool = (cond, pairs) => {
+      const odds = {};
+      for (const [k, raw] of pairs) {
+        const v = num(raw);
+        if (v != null) odds[k] = v;
+      }
+      return Object.keys(odds).length ? { status: 'OPEN', inplay: false, condition: cond || '', odds } : null;
+    };
+
+    const grouped = {};
+    for (const r of rows) {
+      const mid = r.MatchID || r.FrontEndID;
+      if (!mid) continue;
+      const pools = {};
+      const pHAD = mkPool('', [['H', r.HAD_H], ['D', r.HAD_D], ['A', r.HAD_A]]);
+      const pFHA = mkPool('', [['H', r.FHA_H], ['D', r.FHA_D], ['A', r.FHA_A]]);
+      const pHDC = mkPool(r.HDC_Line, [['H', r.HDC_H], ['A', r.HDC_A]]);
+      const pHIL = mkPool(r.HIL_Line, [['H', r.HIL_High], ['L', r.HIL_Low]]);
+      const pCHL = mkPool(r.CHL_Line, [['H', r.CHL_High], ['L', r.CHL_Low]]);
+      const pHLH = mkPool(r.HLH_Line, [['H', r.HLH_High], ['L', r.HLH_Low]]);
+      const pHLA = mkPool(r.HLA_Line, [['H', r.HLA_High], ['L', r.HLA_Low]]);
+      const pHHA = mkPool(r.HHA_Line, [['H', r.HHA_H], ['D', r.HHA_D], ['A', r.HHA_A]]);
+      if (pHAD) pools.HAD = pHAD;
+      if (pFHA) pools.FHA = pFHA;
+      if (pHDC) pools.HDC = pHDC;
+      if (pHIL) pools.HIL = pHIL;
+      if (pCHL) pools.CHL = pCHL;
+      if (pHLH) pools.HLH = pHLH;
+      if (pHLA) pools.HLA = pHLA;
+      if (pHHA) pools.HHA = pHHA;
+      if (!Object.keys(pools).length) continue;
+
+      const ts = r.UpdatedAt || r.Timestamp || '';
+      if (!grouped[mid]) grouped[mid] = [];
+      grouped[mid].push({
+        ts,
+        kickOffTime: r.KickOffTime || '',
+        inplay: String(r.Status || '').toUpperCase() !== 'PREEVENT',
+        status: r.Status || 'PREEVENT',
+        score: r.Score || '',
+        corner: r.Corner || '',
+        pools,
+      });
+    }
+
+    let count = 0;
+    for (const [mid, arr] of Object.entries(grouped)) {
+      arr.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+      map[mid] = arr.slice(-50);
+      count += map[mid].length;
+    }
+    HISTORY_MAP = map;
+    return count;
   }
 
   async function postToAppsScript(url, secret, fileName, content) {
@@ -579,6 +646,7 @@
     getState,
     loadCachedState,
     getMatchHistory,
+    ingestHistoryCsv,
     buildLiveCsv,
     buildMatchHistoryCsv,
     buildCombinedHistoryCsv,

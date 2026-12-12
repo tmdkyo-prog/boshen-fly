@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>波神帶你飛 · 馬會足球AI v2.0</title>
+  <title>波神帶你飛 · 馬會足球AI v2.5</title>
   <style>
     :root {
       /* v2.0 LuLu Piggy Football "UNITE THE TEAM" Stadium Comic Palette */
@@ -522,7 +522,7 @@
       <div style="flex:1; min-width:0;">
         <div class="hero-title-row">
           <h1 class="hero-title">波神帶你飛</h1>
-          <span class="pill-tag">🌐 v2.4 雲端網頁版</span>
+          <span class="pill-tag">🌐 v2.5 雲端網頁版</span>
         </div>
         <div class="status-pill" id="syncStatusPill">
           <span class="dot-live"></span>
@@ -695,6 +695,7 @@
   </div>
 
   <input type="file" id="browserFileInput" accept=".csv,text/csv" style="display:none;" />
+  <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none;" />
   <script src="engine.js"></script>
   <script src="sim_bet.js"></script>
   <script src="share_card.js"></script>
@@ -708,6 +709,7 @@
     let BUNDLE = null;
     let MATCHES = [];
     let LAST_RAW_ROWS = [];
+    let RECENT_RESULTS = [];
     let CURRENT_CSV_NAME = 'live_odds_latest.csv';
     let DAILY_OVERVIEW = '';
     let AI_MODEL_LABEL = '內置量化引擎';
@@ -717,8 +719,11 @@
     let SEARCH = '';
     let LEAGUE = '';
     let VALUE_ONLY = false;
+    let TIME_FILTER = 'ALL'; // ALL | 6H | 24H
+    let SORT_BY = 'TIME'; // TIME | EV | CONSENSUS | VIG
     let CURRENT_MODAL_MATCH = null;
-    let DETAIL_MARKET_TAB = 'MAIN'; // MAIN | FHA | CHL
+    let DETAIL_MARKET_TAB = 'MAIN'; // MAIN | FHA | CHL | HHA | TG
+    let DETAIL_CHART_POOL = 'HAD';
     let LAST_SHARE_DATA_URL = '';
     let LAST_SHARE_FILENAME = 'BoshenFly_Ticket.png';
 
@@ -875,6 +880,8 @@
     function getMatchScopeCands(m, scope) {
       if (scope === 'FHA') return m.fhaCandidates || [];
       if (scope === 'CHL') return m.chlCandidates || [];
+      if (scope === 'HHA') return m.hhaCandidates || [];
+      if (scope === 'TG') return m.teamGoalCandidates || [];
       return m.candidates || [];
     }
 
@@ -981,6 +988,7 @@
         E.recordOddsTimeline(rows, earlyRows);
         S.updateClvFromCsv(rows);
         E.evaluateBacktestFromCsv(rows);
+        if (RECENT_RESULTS.length) E.evaluateBacktestFromResults(RECENT_RESULTS);
 
         setProgress(true, 55, `② 執行 4 大模型 + 半場/角球分析 (${rows.length} 場)...`, 2);
         setStatus(`4 大模型演算中 (${rows.length} 場)...`, 'running');
@@ -1013,7 +1021,7 @@
         let settledNote = '';
         const stNow = S.loadState();
         if (stNow.bets.some((b) => b.status === 'PENDING')) {
-          const sRes = await S.autoSettlePendingBets(rows);
+          const sRes = await S.autoSettlePendingBets(rows, RECENT_RESULTS);
           if (sRes.settledCount > 0) settledNote = ` · 已自動結算 ${sRes.settledCount} 注`;
         }
 
@@ -1318,16 +1326,70 @@
       reader.readAsText(f, 'utf-8');
     });
 
+    document.getElementById('backupFileInput').addEventListener('change', (ev) => {
+      const f = ev.target.files && ev.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const info = S.importBackupJson(String(reader.result || ''));
+          loadScraperWatchlist();
+          updatePendingBadge();
+          render();
+          showToast(`✅ 已還原備份！共 ${info.betsCount} 筆注單（資產 HK$${info.equity.toLocaleString()}）`);
+        } catch (err) {
+          showToast('⚠️ 匯入失敗：' + err.message);
+        }
+        ev.target.value = '';
+      };
+      reader.readAsText(f, 'utf-8');
+    });
+
+    function exportBackupNow() {
+      const json = S.exportBackupJson();
+      const fname = `BoshenFly_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = fname; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`📥 已下載帳本備份 ${fname}`);
+    }
+
+    function importBackupNow() {
+      document.getElementById('backupFileInput').click();
+    }
+
     function filteredList() {
-      return MATCHES.filter((m) => {
+      const nowMs = Date.now();
+      const out = MATCHES.filter((m) => {
         if (LEAGUE && m.tournament !== LEAGUE) return false;
         if (VALUE_ONLY && !m.isValue) return false;
+        if (TIME_FILTER !== 'ALL' && m.kickoff) {
+          const koMs = Date.parse(m.kickoff.replace(' ', 'T') + ':00+08:00');
+          if (isFinite(koMs)) {
+            const diffHrs = (koMs - nowMs) / 3600000;
+            if (TIME_FILTER === '6H' && (diffHrs < -0.5 || diffHrs > 6)) return false;
+            if (TIME_FILTER === '24H' && (diffHrs < -0.5 || diffHrs > 24)) return false;
+          }
+        }
         if (SEARCH) {
           const hay = `${m.id} ${m.tournament} ${m.home} ${m.away} ${m.hp.en} ${m.ap.en}`.toLowerCase();
           if (!hay.includes(SEARCH.toLowerCase())) return false;
         }
         return true;
       });
+      if (SORT_BY === 'EV') {
+        out.sort((a, b) => ((b.bestBet && b.bestBet.ev) || -99) - ((a.bestBet && a.bestBet.ev) || -99));
+      } else if (SORT_BY === 'CONSENSUS') {
+        out.sort((a, b) => (b.consensus || 0) - (a.consensus || 0));
+      } else if (SORT_BY === 'VIG') {
+        const minVig = (m) => Math.min(m.hadVig || 99, m.hdcVig || 99, m.hilVig || 99);
+        out.sort((a, b) => minVig(a) - minVig(b));
+      } else {
+        out.sort((a, b) => String(a.kickoff || '').localeCompare(String(b.kickoff || '')));
+      }
+      return out;
     }
 
     function formatTopScoresShort(dc) {
@@ -1579,6 +1641,15 @@
         <div class="filter-box">
           <input class="search-input" type="text" value="${SEARCH.replace(/"/g, '&quot;')}" placeholder="🔍 搜尋隊伍或場次編號 (如 貝迪斯 / 歐霸 / FB0259)..." oninput="SEARCH=this.value.trim();renderListOnly()" />
           <div class="chips">
+            <button class="chip ${TIME_FILTER === 'ALL' ? 'active' : ''}" onclick="TIME_FILTER='ALL';render()">⏰ 全時段</button>
+            <button class="chip ${TIME_FILTER === '6H' ? 'active' : ''}" onclick="TIME_FILTER='6H';render()">🔥 6小時內</button>
+            <button class="chip ${TIME_FILTER === '24H' ? 'active' : ''}" onclick="TIME_FILTER='24H';render()">🌙 24小時內</button>
+            <button class="chip ${SORT_BY === 'TIME' ? 'active' : ''}" onclick="SORT_BY='TIME';render()">排:時間</button>
+            <button class="chip ${SORT_BY === 'EV' ? 'active' : ''}" onclick="SORT_BY='EV';render()">排:EV最高</button>
+            <button class="chip ${SORT_BY === 'CONSENSUS' ? 'active' : ''}" onclick="SORT_BY='CONSENSUS';render()">排:共識</button>
+            <button class="chip ${SORT_BY === 'VIG' ? 'active' : ''}" onclick="SORT_BY='VIG';render()">排:最低抽水</button>
+          </div>
+          <div class="chips">
             <button class="chip ${!LEAGUE && !VALUE_ONLY ? 'active' : ''}" onclick="LEAGUE='';VALUE_ONLY=false;render()">全部 (${MATCHES.length})</button>
             <button class="chip ${VALUE_ONLY ? 'active' : ''}" onclick="VALUE_ONLY=!VALUE_ONLY;render()">🍓 只看 +EV</button>
             ${leagues.map((l) => `<button class="chip ${LEAGUE === l ? 'active' : ''}" onclick="LEAGUE='${l.replace(/'/g, "\\'")}';render()">${l}</button>`).join('')}
@@ -1713,6 +1784,8 @@
             <div class="cmp-grid tnum">
               <div class="cmp-pill"><div class="k">⚡ 平均 CLV (收盤價值)</div><div class="v" style="color:${clvColor};">${an.clv.avgClvPct !== null ? (an.clv.avgClvPct >= 0 ? '+' : '') + an.clv.avgClvPct + '%' : '待追蹤'}</div></div>
               <div class="cmp-pill"><div class="k">🏆 跑贏收盤賠率比例</div><div class="v">${an.clv.beatRatePct !== null ? an.clv.beatRatePct + '% (' + an.clv.trackedCount + '注)' : '落注後自動記錄'}</div></div>
+              <div class="cmp-pill"><div class="k">📉 最大回撤 (Drawdown)</div><div class="v" style="color:${an.maxDrawdownPct >= 15 ? '#D43059' : 'var(--outline)'};">${an.maxDrawdownAmt > 0 ? '-$' + an.maxDrawdownAmt + ' (' + an.maxDrawdownPct + '%)' : '0%'}</div></div>
+              <div class="cmp-pill"><div class="k">🔥 目前連勝 / 連負</div><div class="v">${an.streakLabel || '暫無'}</div></div>
             </div>
           </div>
 
@@ -1734,7 +1807,18 @@
                 <tbody>
                   ${an.byMarket.map((g) => `<tr><td><b>${g.key}</b></td><td>${g.count}</td><td>${g.winRate}%</td><td style="color:${g.profit >= 0 ? '#198241' : '#D43059'};font-weight:800;">${g.profit >= 0 ? '+' : ''}$${g.profit}</td><td>${g.roi >= 0 ? '+' : ''}${g.roi}%</td></tr>`).join('')}
                 </tbody>
-              </table>` : `<div style="font-size:12px;color:var(--muted);">已結算注單累積後會自動拆出主客和 / 讓球 / 大細 / 半場 / 角球 / 多串各自 ROI。</div>`}
+              </table>` : `<div style="font-size:12px;color:var(--muted);">已結算注單累積後會自動拆出主客和 / 讓球 / 大細 / 半場 / 角球 / 讓球主客和 / 多串各自 ROI。</div>`}
+          </div>
+
+          <div class="set-card">
+            <div class="set-title">🏅 按 AI 評級 (S/A/B/C) 勝率 & ROI 拆解</div>
+            ${an.byTier && an.byTier.length ? `
+              <table class="tbl tnum">
+                <thead><tr><th>評級</th><th>注數</th><th>勝率</th><th>盈虧</th><th>ROI</th></tr></thead>
+                <tbody>
+                  ${an.byTier.map((g) => `<tr><td><b>${g.key}</b></td><td>${g.count}</td><td>${g.winRate}%</td><td style="color:${g.profit >= 0 ? '#198241' : '#D43059'};font-weight:800;">${g.profit >= 0 ? '+' : ''}$${g.profit}</td><td>${g.roi >= 0 ? '+' : ''}${g.roi}%</td></tr>`).join('')}
+                </tbody>
+              </table>` : `<div style="font-size:12px;color:var(--muted);">單場模擬注單結算後，會自動統計 S / A / B / C 級別各自命中率同回報。</div>`}
           </div>
 
           <div class="set-card">
@@ -1860,6 +1944,8 @@
           <button class="chip ${BET_MARKET_SCOPE === 'MAIN' ? 'active' : ''}" onclick="switchBetScope('MAIN')">⚽ 90分主盤 (${(m.candidates || []).length})</button>
           ${(m.fhaCandidates || []).length ? `<button class="chip ${BET_MARKET_SCOPE === 'FHA' ? 'active' : ''}" onclick="switchBetScope('FHA')">⏱️ 半場 FHA (${m.fhaCandidates.length})</button>` : ''}
           ${(m.chlCandidates || []).length ? `<button class="chip ${BET_MARKET_SCOPE === 'CHL' ? 'active' : ''}" onclick="switchBetScope('CHL')">🚩 角球 CHL (${m.chlCandidates.length})</button>` : ''}
+          ${(m.hhaCandidates || []).length ? `<button class="chip ${BET_MARKET_SCOPE === 'HHA' ? 'active' : ''}" onclick="switchBetScope('HHA')">⚖️ 讓球主客和 (${m.hhaCandidates.length})</button>` : ''}
+          ${(m.teamGoalCandidates || []).length ? `<button class="chip ${BET_MARKET_SCOPE === 'TG' ? 'active' : ''}" onclick="switchBetScope('TG')">🥅 主客入球 (${m.teamGoalCandidates.length})</button>` : ''}
         </div>
 
         <div class="field-label">1. 選擇投注盤口</div>
@@ -2064,32 +2150,47 @@
     function autoFollowRecommended() {
       const st = S.loadState();
       const pendingKeys = new Set(st.bets.filter(b => b.status === 'PENDING' && b.betType !== 'PARLAY').map(b => b.frontEndId + '|' + b.sel));
-      const vals = MATCHES.filter((m) => m.isValue);
-      if (!vals.length) { showToast('今日暫未有達標 +EV 推薦盤口 🐷'); return; }
-      let placed = 0;
+      const vals = MATCHES.filter((m) => m.isValue && !pendingKeys.has(m.id + '|' + m.bestBet.sel));
+      if (!vals.length) { showToast('今日暫無未跟注嘅達標 +EV 推薦盤口 🐷'); return; }
+
+      // Preview total stake & check daily discipline cap before placing
+      const plan = [];
+      let simCash = st.cash;
       for (const m of vals) {
-        const key = m.id + '|' + m.bestBet.sel;
-        if (pendingKeys.has(key)) continue;
-        const curSt = S.loadState();
         const minReq = S.minSingleStake(m.bestBet.marketType);
-        const amt = S.suggestedStake(curSt, m.bestBet.kelly || 1.0, m.bestBet.marketType);
-        if (curSt.cash >= amt && amt >= minReq) {
+        const amt = S.suggestedStake({ ...st, cash: simCash }, m.bestBet.kelly || 1.0, m.bestBet.marketType);
+        if (simCash >= amt && amt >= minReq) {
+          plan.push({ m, amt });
+          simCash -= amt;
+        }
+      }
+      if (!plan.length) { showToast('模擬餘額不足以跟注任何 +EV 場次 🐷'); return; }
+
+      const totalStake = plan.reduce((s, p) => s + p.amt, 0);
+      const risk = S.checkRiskAlerts(plan.map((p) => p.m.id), totalStake, st);
+      const warnTxt = risk.warnings.length ? `\n\n⚠️ 風險警示：\n${risk.warnings.join('\n')}` : '';
+      const ok = window.confirm(`確定一鍵單場跟注 ${plan.length} 場今日 +EV 推薦？\n預計總注碼：HK$${totalStake.toLocaleString()}（現有餘額 HK$${st.cash.toLocaleString()}）${warnTxt}`);
+      if (!ok) return;
+
+      let placed = 0;
+      for (const { m, amt } of plan) {
+        try {
           S.placeBet(m, m.bestBet, amt);
           placed++;
-        }
+        } catch (_) {}
       }
       updatePendingBadge();
       render();
-      if (placed > 0) celebrateCompletion(`⚽ 已一鍵單場跟注 ${placed} 場今日 +EV 推薦！`);
-      else showToast('今日 +EV 推薦已全數跟注或餘額不足 🐷');
+      if (placed > 0) celebrateCompletion(`⚽ 已一鍵單場跟注 ${placed} 場今日 +EV 推薦（共 HK$${totalStake.toLocaleString()}）！`);
+      else showToast('跟注未成功或餘額不足 🐷');
     }
 
     async function runAutoSettleNow() {
       const btn = document.getElementById('btnAutoSettle');
       if (btn) { btn.disabled = true; btn.textContent = '⏳ 拉取賽果中...'; }
-      setStatus('⚖️ 正在檢查馬會 CSV 與 ESPN 完場賽果...', 'running');
+      setStatus('⚖️ 正在檢查雲端完場賽果、馬會 CSV 與 ESPN...', 'running');
       try {
-        const res = await S.autoSettlePendingBets(LAST_RAW_ROWS);
+        const res = await S.autoSettlePendingBets(LAST_RAW_ROWS, RECENT_RESULTS);
         updatePendingBadge();
         render();
         if (res.settledCount > 0) {
@@ -2162,25 +2263,29 @@
 
       return `
         <div class="action-row" style="margin-top:10px;">
-          <button class="btn ${COMPARE_VIEW === 'STEAM' ? 'btn-pink' : 'btn-soft'}" style="flex:1;" onclick="COMPARE_VIEW='STEAM';render()">⚡ 落飛雷達 (${radar.hotDrops.length + radar.driftAlarms.length})</button>
+          <button class="btn ${COMPARE_VIEW === 'STEAM' ? 'btn-pink' : 'btn-soft'}" style="flex:1;" onclick="COMPARE_VIEW='STEAM';render()">⚡ 落飛雷達 (${radar.hotDrops.length + radar.driftAlarms.length + (radar.ahOuMoves || []).length})</button>
           <button class="btn ${COMPARE_VIEW === 'MODELS' ? 'btn-sky' : 'btn-soft'}" style="flex:1;" onclick="COMPARE_VIEW='MODELS';render()">📊 四大模型對比</button>
         </div>
 
         ${COMPARE_VIEW === 'STEAM' ? `
           <div class="speech-card">
             <div class="speech-head">
-              <div class="speech-title">⚡ 全日落飛雷達（解析 odds_history）</div>
+              <div class="speech-title">⚡ 全日落飛雷達（HAD＋讓球 HDC＋大細 HIL）</div>
               <button class="btn btn-sun btn-xs" onclick="pickCsvFromPhone()">📁 匯入歷史CSV</button>
             </div>
-            <p class="speech-text" style="font-size:12px;color:var(--muted);">已追蹤 <b>${radar.trackedMatches}</b> 場賽前水位序列（自動過濾走地波），即時捕獲急跌熱錢落飛及大熱升水走資。</p>
+            <p class="speech-text" style="font-size:12px;color:var(--muted);">已追蹤 <b>${radar.trackedMatches}</b> 場賽前水位序列（自動過濾走地波），即時捕獲主客和急跌落飛、讓球變盤及大細異動。</p>
           </div>
 
-          <div style="font-weight:900;font-size:13.5px;color:var(--outline);margin:12px 4px 0;">🔥 急跌熱錢落飛榜 (${radar.hotDrops.length}場)</div>
+          <div style="font-weight:900;font-size:13.5px;color:var(--outline);margin:12px 4px 0;">🔥 主客和急跌熱錢落飛榜 (${radar.hotDrops.length}場)</div>
           <div class="match-list">
             ${radar.hotDrops.length
               ? radar.hotDrops.map((it) => renderSteamCard(it, false)).join('')
-              : '<div class="speech-card" style="text-align:center;color:var(--muted);">暫未偵測到 ≥+1.5% 急跌落飛，可按上方「📁 匯入歷史CSV」讀取今日 odds_history_*.csv ⚡</div>'}
+              : '<div class="speech-card" style="text-align:center;color:var(--muted);">暫未偵測到 ≥+1.5% 主客和急跌落飛，雲端每 30 分鐘自動累積歷史水位 ⚡</div>'}
           </div>
+
+          ${(radar.ahOuMoves || []).length ? `
+            <div style="font-weight:900;font-size:13.5px;color:var(--sky-dark);margin:14px 4px 0;">🎯 讓球 (HDC) / 大細 (HIL) 變盤與急跌 (${radar.ahOuMoves.length}場)</div>
+            <div class="match-list">${radar.ahOuMoves.map((it) => renderSteamCard(it, false)).join('')}</div>` : ''}
 
           ${radar.driftAlarms.length ? `
             <div style="font-weight:900;font-size:13.5px;color:#9C4B00;margin:14px 4px 0;">🟨 大熱升水走資警報 (${radar.driftAlarms.length}場 · 球證豬提防爆冷)</div>
@@ -2221,6 +2326,8 @@
       const dailyCapPct = Number(E.getPref('daily_cap_pct', '15')) || 15;
       const driveUrl = E.getPref('drive_url', '');
       const orKey = E.getPref('openrouter_key', '');
+      const orModel = E.getPref('openrouter_model', '');
+      const isWeb = !window.AndroidBridge;
       const scrGdUrl = E.getPref('scraper_gd_url', '');
       const scrGdSec = E.getPref('scraper_gd_secret', 'lulu8888');
       const scrAutoGd = E.getPref('scraper_auto_gdrive', 'false') === 'true';
@@ -2232,8 +2339,8 @@
 
       return `
         <div class="set-card">
-          <div class="set-title">📡 馬會實時抓賠 · Google Drive 上傳 & 定時設定</div>
-          <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">已完整整合 HKJC Odds Scraper！直連馬會 GraphQL 抓取 8 大玩法＋即場比數/角球，並可相容原有「上傳賠率」Apps Script 自動同步至 Google Drive。</div>
+          <div class="set-title">${isWeb ? '📡 雲端賠率自動刷新 & Google Drive 上傳設定' : '📡 馬會實時抓賠 · Google Drive 上傳 & 定時設定'}</div>
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">${isWeb ? '雲端 GitHub Actions 每 30 分鐘自動抓取馬會 8 大玩法＋過去 48 小時完場賽果；如需額外備份至個人 Google Drive，可填寫下方 Apps Script 網址。' : '已完整整合 HKJC Odds Scraper！直連馬會 GraphQL 抓取 8 大玩法＋即場比數/角球，並可相容原有「上傳賠率」Apps Script 自動同步至 Google Drive。'}</div>
           <div class="toggle-row">
             <div>
               <div style="font-weight:800;font-size:13px;">每次抓賠自動上傳至 Google Drive</div>
@@ -2247,16 +2354,16 @@
           <div class="toggle-row">
             <div>
               <div style="font-weight:800;font-size:13px;">每次抓賠自動儲存本地 CSV</div>
-              <div style="font-size:11px;color:var(--muted);">自動匯出至手機下載/BoshenFly 資料夾</div>
+              <div style="font-size:11px;color:var(--muted);">${isWeb ? '瀏覽器自動下載 CSV 檔案' : '自動匯出至手機下載/BoshenFly 資料夾'}</div>
             </div>
             <label class="switch">
               <input type="checkbox" ${scrAutoCsv ? 'checked' : ''} onchange="E.setPref('scraper_auto_csv', this.checked ? 'true' : 'false');showToast('已更新自動儲存 CSV 設定 📥')" />
               <span class="slider"></span>
             </label>
           </div>
-          <label class="field-label">定時自動直連馬會抓賠（App/插件開啟時自動更新）</label>
+          <label class="field-label">${isWeb ? '頁面開啟時定時自動刷新雲端賠率' : '定時自動直連馬會抓賠（App/插件開啟時自動更新）'}</label>
           <div class="chips" style="margin-bottom:10px;">
-            ${[0, 5, 15].map((m) => `<button class="chip ${scrPollMin === m ? 'active' : ''}" onclick="setScraperPollMinutes(${m})">${m === 0 ? '關閉' : `每 ${m} 分鐘`}</button>`).join('')}
+            ${(isWeb ? [0, 15, 30] : [0, 5, 15]).map((m) => `<button class="chip ${scrPollMin === m ? 'active' : ''}" onclick="setScraperPollMinutes(${m})">${m === 0 ? '關閉' : `每 ${m} 分鐘`}</button>`).join('')}
           </div>
           <label class="field-label">Google Apps Script「上傳賠率」網址</label>
           <input id="inpScraperGdUrl" class="search-input" type="url" value="${scrGdUrl.replace(/"/g, '&quot;')}" placeholder="https://script.google.com/macros/s/.../exec" />
@@ -2322,6 +2429,15 @@
         </div>
 
         <div class="set-card">
+          <div class="set-title">💾 本機帳本備份與還原（換機防遺失）</div>
+          <p class="set-desc">模擬投注帳本、4 模型回測數據與個人偏好只存於本機瀏覽器。換手機或清理快取前可一鍵匯出 JSON 備份，隨時還原！</p>
+          <div class="action-row">
+            <button class="btn btn-sky" onclick="exportBackupNow()">📥 匯出備份 (JSON)</button>
+            <button class="btn btn-sun" onclick="importBackupNow()">📤 匯入還原備份</button>
+          </div>
+        </div>
+
+        <div class="set-card">
           <div class="set-title">🤖 OpenRouter 免費 AI 接入（香港直連 · 雙節點容錯）</div>
           <p class="set-desc">每次新 CSV 僅耗 <b>1 次</b>、同日快取零重覆扣額、嚴格鎖定 <code>:free</code> 免費模型並設每日 40/50 安全上限。</p>
           <div style="display:flex;justify-content:space-between;align-items:center;background:var(--lav-soft);border-radius:14px;padding:9px 12px;margin-bottom:8px;font-size:12px;" class="tnum">
@@ -2330,8 +2446,10 @@
           </div>
           <label class="field-label">OpenRouter API Key (sk-or-v1-...)</label>
           <input id="inpOrKey" class="search-input" type="password" value="${orKey.replace(/"/g, '&quot;')}" placeholder="貼上您的 OpenRouter 免費 API Key" />
+          <label class="field-label" style="margin-top:8px;">優先免費模型 ID（選填，留空則自動用 Nemotron 3.5 Lightning）</label>
+          <input id="inpOrModel" class="search-input" type="text" value="${orModel.replace(/"/g, '&quot;')}" placeholder="例如 google/gemma-4-31b-it:free" />
           <div class="action-row">
-            <button class="btn btn-sky" onclick="saveOrKey()">💾 儲存 Key 並分析</button>
+            <button class="btn btn-sky" onclick="saveOrKey()">💾 儲存並分析</button>
             <button class="btn btn-soft" onclick="checkQuotaNow()">🔎 查剩餘額度</button>
           </div>
         </div>`;
@@ -2346,8 +2464,10 @@
 
     async function saveOrKey() {
       const k = document.getElementById('inpOrKey').value.trim();
+      const mdl = (document.getElementById('inpOrModel')?.value || '').trim();
       E.setPref('openrouter_key', k);
-      showToast('已儲存 OpenRouter API Key ✨');
+      E.setPref('openrouter_model', mdl);
+      showToast(mdl ? `已儲存 API Key 及優先模型 (${mdl}) ✨` : '已儲存 OpenRouter API Key ✨');
       if (k) {
         const curCsv = E.readFile('last_latest.csv');
         if (curCsv) await processCsvData(CURRENT_CSV_NAME, curCsv, E.readFile('last_early.csv'), true, true);
@@ -2413,6 +2533,10 @@
             <span style="font-weight:900;font-size:13px;color:var(--outline);">💬 問波神 · 單場深度拆局</span>
             <button class="btn btn-pink btn-xs" id="btnAskBoshen" onclick="askBoshenSingleNow(${Boolean(deepAi)})">${deepAi ? '🔄 重問波神' : '✨ 問波神拆呢場'}</button>
           </div>
+          <div style="display:flex;gap:6px;margin-top:8px;">
+            <input id="inpAskBoshenQ" class="search-input" style="padding:7px 11px;font-size:12px;" type="text" placeholder="可選追問：例如「角球大定入球大抵啲？」「主隊輪換點睇？」" />
+            <button class="btn btn-sky btn-xs" style="flex-shrink:0;" onclick="askBoshenSingleNow(true)">追問</button>
+          </div>
           <div id="askBoshenBox">${renderDeepAiBody(deepAi)}</div>
         </div>
 
@@ -2438,9 +2562,16 @@
         </div>
 
         <div class="set-card" style="margin-top:10px;padding:12px;">
-          <div style="font-weight:900;font-size:13px;color:var(--outline);">📉 同日主勝賠率水位走勢 (${tl.length} 筆快照)</div>
+          <div style="font-weight:900;font-size:13px;color:var(--outline);margin-bottom:6px;">📉 多玩法賠率水位走勢</div>
+          <div class="chips" style="margin-bottom:6px;">
+            ${[['HAD','主客和'],['HDC','讓球'],['HIL','入球大細'],['FHA','半場'],['CHL','角球']].map(([code, lbl]) => `<button class="chip ${DETAIL_CHART_POOL === code ? 'active' : ''}" onclick="DETAIL_CHART_POOL='${code}';renderDetailModal()">${lbl}</button>`).join('')}
+          </div>
           <div class="chart-box tnum">
-            ${renderSvgLineChart(tlPts, { color: '#2589E8', fill: 'rgba(37,137,232,0.12)', emptyMsg: `現時主勝 @ ${m.had[0]}（今日再拉取新賠率快照後即自動連成水位走勢折線圖）` })}
+            ${(() => {
+              const scrRecs = SCR ? SCR.getMatchHistory(m.matchId || m.id) : [];
+              if (scrRecs.length >= 2) return SCR.renderPoolChartSvg(scrRecs, DETAIL_CHART_POOL);
+              return renderSvgLineChart(tlPts, { color: '#2589E8', fill: 'rgba(37,137,232,0.12)', emptyMsg: `現時主勝 @ ${m.had[0]}（雲端每 30 分鐘自動累積快照繪製多線走勢圖）` });
+            })()}
           </div>
         </div>
 
@@ -2459,13 +2590,15 @@
         </div>
 
         <div class="set-card" style="margin-top:10px;padding:12px;font-size:12px;" class="tnum">
-          <div style="font-weight:900;font-size:13px;margin-bottom:6px;color:var(--outline);">🎯 全盤口 EV 排序（含半場 FHA & 角球 CHL）</div>
+          <div style="font-weight:900;font-size:13px;margin-bottom:6px;color:var(--outline);">🎯 全 8 玩法 EV 排序（含半場 / 角球 / 讓球主客和 / 主客入球）</div>
           <div>預期入球：主 <b>${m.dc.lh}</b> : 客 <b>${m.dc.la}</b>（共 <b>${m.dc.totalGoals}</b> 球 · BTTS ${(m.dc.btts * 100).toFixed(0)}%${m.expectedCorners ? ` · 預期角球 <b>${m.expectedCorners}</b>` : ''}）</div>
           <div style="margin-top:3px;">Top-3 波膽：<b>${formatTopScoresShort(m.dc)}</b></div>
           <div class="chips" style="margin:8px 0;">
             <button class="chip ${DETAIL_MARKET_TAB === 'MAIN' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='MAIN';renderDetailModal()">⚽ 90分主盤</button>
             ${(m.fhaCandidates || []).length ? `<button class="chip ${DETAIL_MARKET_TAB === 'FHA' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='FHA';renderDetailModal()">⏱️ 半場 FHA</button>` : ''}
             ${(m.chlCandidates || []).length ? `<button class="chip ${DETAIL_MARKET_TAB === 'CHL' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='CHL';renderDetailModal()">🚩 角球 CHL</button>` : ''}
+            ${(m.hhaCandidates || []).length ? `<button class="chip ${DETAIL_MARKET_TAB === 'HHA' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='HHA';renderDetailModal()">⚖️ 讓球主客和</button>` : ''}
+            ${(m.teamGoalCandidates || []).length ? `<button class="chip ${DETAIL_MARKET_TAB === 'TG' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='TG';renderDetailModal()">🥅 主客入球</button>` : ''}
           </div>
           <div style="border-top:1px solid #E9F3FA;padding-top:6px;">
             ${list.map((c, idx) => {
@@ -2759,10 +2892,11 @@
       }
       const btn = document.getElementById('btnAskBoshen');
       const box = document.getElementById('askBoshenBox');
+      const customQ = (document.getElementById('inpAskBoshenQ')?.value || '').trim();
       if (btn) { btn.disabled = true; btn.textContent = '⏳ 拆局中...'; }
-      if (box) box.innerHTML = '<div style="font-size:12px;color:var(--sky-dark);font-weight:800;margin-top:6px;">🤖 波神正在用 Nemotron AI 深度分析此場戰術、落飛資金與波膽...</div>';
+      if (box) box.innerHTML = `<div style="font-size:12px;color:var(--sky-dark);font-weight:800;margin-top:6px;">🤖 波神正在用免費 AI 深度分析${customQ ? `「${customQ}」` : '此場戰術、落飛資金與波膽'}...</div>`;
       try {
-        const res = await E.askBoshenSingleMatch(m, orKey, forceRefresh);
+        const res = await E.askBoshenSingleMatch(m, orKey, forceRefresh, customQ);
         if (res.ok) {
           vibrateLight();
           renderDetailModal();
@@ -2869,19 +3003,26 @@
       setProgress(true, 12, '☁️ 正在讀取 GitHub 雲端每 30 分鐘自動抓取嘅最新賠率...', 1);
       try {
         const bust = '?t=' + Date.now();
-        const [metaR, liveR, histR, snapR] = await Promise.all([
+        const [metaR, liveR, histR, snapR, resR] = await Promise.all([
           fetch('data/meta.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch('data/live_odds_latest.csv' + bust).then((r) => r.ok ? r.text() : '').catch(() => ''),
           fetch('data/odds_history.csv' + bust).then((r) => r.ok ? r.text() : '').catch(() => ''),
           fetch('data/scraper_snapshot.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch('data/recent_results.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
         ]);
         if (!liveR) throw new Error('未能讀取雲端賠率檔 (data/live_odds_latest.csv)');
+        if (resR && Array.isArray(resR.results)) {
+          RECENT_RESULTS = resR.results;
+        }
         if (snapR && Array.isArray(snapR.matches) && SCR) {
           const st = SCR.getState();
           st.matches = snapR.matches;
           st.lastPollTime = snapR.lastPollTime || null;
         }
-        if (histR) E.ingestOddsHistoryCsv(histR);
+        if (histR) {
+          E.ingestOddsHistoryCsv(histR);
+          if (SCR && SCR.ingestHistoryCsv) SCR.ingestHistoryCsv(histR);
+        }
         const prevCsv = E.readFile('last_latest.csv') || '';
         await processCsvData('cloud_live_odds.csv', liveR, prevCsv, runAi, showFx, histR || null);
         if (metaR && metaR.updated_label) {
@@ -2941,6 +3082,10 @@
       if (willAutoSync) {
         syncNow();
       }
+    }
+
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
 
     boot();

@@ -251,7 +251,8 @@ window.HKJCEngine = (function () {
   function fitDixonColes(shin, hilLine, hilShin, hdcLine, hdcShin, hdcH, hdcA, hp, ap) {
     const priorH = Math.max(0.45, Math.min(3.4, 0.5 * (hp.xg5 + ap.xga5) * 1.08));
     const priorA = Math.max(0.40, Math.min(3.0, 0.5 * (ap.xg5 + hp.xga5) * 0.94));
-    const hasRealXg = (hp.src || '').includes('Football-Data') && (ap.src || '').includes('Football-Data');
+    const isRealSrc = (s) => Boolean(s) && (s.includes('Football-Data') || s.includes('ESPN-Auto'));
+    const hasRealXg = isRealSrc(hp.src) && isRealSrc(ap.src);
     const pw = hasRealXg ? 0.08 : 0.02;
 
     const loss = (lh, la) => {
@@ -589,9 +590,78 @@ window.HKJCEngine = (function () {
         chlCands.push(scoreCand({ market: '角球大細', marketType: 'CHL', side: 'UNDER', line: chlLine, sel: `角球細 Under ${chlLine}`, odds: chlLo, marketVig: chlVig, prob: +(pChlU * 100).toFixed(1), imp: +(100 / chlLo).toFixed(1), ev: +((pChlU * chlLo - 1) * 100).toFixed(2), edge: +((pChlU - 1 / chlLo) * 100).toFixed(2), kelly: kellyPct(pChlU, chlLo) }));
       }
 
+      // v2.5 Extra HKJC Markets: HHA (讓球主客和), HLH (主隊入球大細), HLA (客隊入球大細)
+      const dcMat = buildDcMatrix(dc.lh, dc.la, -0.10);
+      const hhaCands = [];
+      const hhaLine = parseAhLine(r.HHA_Line);
+      const hhaH = safeFloat(r.HHA_H), hhaD = safeFloat(r.HHA_D), hhaA = safeFloat(r.HHA_A);
+      const hhaVig = (hhaLine !== null && hhaH && hhaD && hhaA) ? +calcOverround([hhaH, hhaD, hhaA]).toFixed(1) : 0;
+      if (hhaVig > 0) {
+        const hhaShin = devigShin([hhaH, hhaD, hhaA]);
+        let pHH = 0, pHD = 0, pHA = 0;
+        for (let i = 0; i <= MAX_GOALS; i++) {
+          for (let j = 0; j <= MAX_GOALS; j++) {
+            const d = (i + hhaLine) - j;
+            if (d > 1e-5) pHH += dcMat[i][j];
+            else if (Math.abs(d) <= 1e-5) pHD += dcMat[i][j];
+            else pHA += dcMat[i][j];
+          }
+        }
+        const dcHha = [pHH, pHD, pHA];
+        const hhaGeo = [0, 1, 2].map((i) => Math.exp(0.60 * Math.log(Math.max(eps, hhaShin[i])) + 0.40 * Math.log(Math.max(eps, dcHha[i]))));
+        const hhaSum = hhaGeo.reduce((a, b) => a + b, 0);
+        const hhaP = hhaGeo.map((x) => x / hhaSum);
+        const hhaTag = hhaLine > 0 ? `+${hhaLine}` : `${hhaLine}`;
+        [[`讓球主勝 HHA-H (${hhaTag})`, hhaH, 0, 'H'], [`讓球和局 HHA-D (${hhaTag})`, hhaD, 1, 'D'], [`讓球客勝 HHA-A (${hhaTag})`, hhaA, 2, 'A']].forEach(([sel, od, idx, side]) => {
+          const pm = hhaP[idx], pr = 1 / od;
+          hhaCands.push(scoreCand({ market: '讓球主客和', marketType: 'HHA', side, line: hhaLine, sel, odds: od, marketVig: hhaVig, prob: +(pm * 100).toFixed(1), imp: +(pr * 100).toFixed(1), ev: +((pm * od - 1) * 100).toFixed(2), edge: +((pm - pr) * 100).toFixed(2), kelly: kellyPct(pm, od) }));
+        });
+      }
+
+      const hlhCands = [];
+      const hlhLine = safeFloat(r.HLH_Line);
+      const hlhHi = safeFloat(r.HLH_High), hlhLo = safeFloat(r.HLH_Low);
+      const hlhVig = (hlhLine !== null && hlhHi && hlhLo) ? +calcOverround([hlhHi, hlhLo]).toFixed(1) : 0;
+      if (hlhVig > 0) {
+        const hlhShin = devigShin([hlhHi, hlhLo]);
+        let pO = 0, pU = 0;
+        for (let i = 0; i <= MAX_GOALS; i++) {
+          let rowP = 0;
+          for (let j = 0; j <= MAX_GOALS; j++) rowP += dcMat[i][j];
+          if (i > hlhLine + 1e-5) pO += rowP;
+          else if (i < hlhLine - 1e-5) pU += rowP;
+        }
+        const dcO = pO / Math.max(1e-6, pO + pU);
+        const blendO = Math.max(0.08, Math.min(0.92, 0.60 * hlhShin[0] + 0.40 * dcO));
+        const blendU = 1 - blendO;
+        hlhCands.push(scoreCand({ market: '主隊入球', marketType: 'HLH', side: 'OVER', line: hlhLine, sel: `主隊大 Over ${hlhLine}`, odds: hlhHi, marketVig: hlhVig, prob: +(blendO * 100).toFixed(1), imp: +(100 / hlhHi).toFixed(1), ev: +((blendO * hlhHi - 1) * 100).toFixed(2), edge: +((blendO - 1 / hlhHi) * 100).toFixed(2), kelly: kellyPct(blendO, hlhHi) }));
+        hlhCands.push(scoreCand({ market: '主隊入球', marketType: 'HLH', side: 'UNDER', line: hlhLine, sel: `主隊細 Under ${hlhLine}`, odds: hlhLo, marketVig: hlhVig, prob: +(blendU * 100).toFixed(1), imp: +(100 / hlhLo).toFixed(1), ev: +((blendU * hlhLo - 1) * 100).toFixed(2), edge: +((blendU - 1 / hlhLo) * 100).toFixed(2), kelly: kellyPct(blendU, hlhLo) }));
+      }
+
+      const hlaCands = [];
+      const hlaLine = safeFloat(r.HLA_Line);
+      const hlaHi = safeFloat(r.HLA_High), hlaLo = safeFloat(r.HLA_Low);
+      const hlaVig = (hlaLine !== null && hlaHi && hlaLo) ? +calcOverround([hlaHi, hlaLo]).toFixed(1) : 0;
+      if (hlaVig > 0) {
+        const hlaShin = devigShin([hlaHi, hlaLo]);
+        let pO = 0, pU = 0;
+        for (let j = 0; j <= MAX_GOALS; j++) {
+          let colP = 0;
+          for (let i = 0; i <= MAX_GOALS; i++) colP += dcMat[i][j];
+          if (j > hlaLine + 1e-5) pO += colP;
+          else if (j < hlaLine - 1e-5) pU += colP;
+        }
+        const dcO = pO / Math.max(1e-6, pO + pU);
+        const blendO = Math.max(0.08, Math.min(0.92, 0.60 * hlaShin[0] + 0.40 * dcO));
+        const blendU = 1 - blendO;
+        hlaCands.push(scoreCand({ market: '客隊入球', marketType: 'HLA', side: 'OVER', line: hlaLine, sel: `客隊大 Over ${hlaLine}`, odds: hlaHi, marketVig: hlaVig, prob: +(blendO * 100).toFixed(1), imp: +(100 / hlaHi).toFixed(1), ev: +((blendO * hlaHi - 1) * 100).toFixed(2), edge: +((blendO - 1 / hlaHi) * 100).toFixed(2), kelly: kellyPct(blendO, hlaHi) }));
+        hlaCands.push(scoreCand({ market: '客隊入球', marketType: 'HLA', side: 'UNDER', line: hlaLine, sel: `客隊細 Under ${hlaLine}`, odds: hlaLo, marketVig: hlaVig, prob: +(blendU * 100).toFixed(1), imp: +(100 / hlaLo).toFixed(1), ev: +((blendU * hlaLo - 1) * 100).toFixed(2), edge: +((blendU - 1 / hlaLo) * 100).toFixed(2), kelly: kellyPct(blendU, hlaLo) }));
+      }
+
       // Rank by risk-adjusted qualityScore (eligible steady bets ALWAYS beat disqualified longshots)
       cands.sort((a, b) => b.qualityScore - a.qualityScore);
-      const allCands = [...cands, ...fhaCands, ...chlCands].sort((a, b) => b.qualityScore - a.qualityScore);
+      const teamGoalCands = [...hlhCands, ...hlaCands].sort((a, b) => b.qualityScore - a.qualityScore);
+      const allCands = [...cands, ...fhaCands, ...chlCands, ...hhaCands, ...teamGoalCands].sort((a, b) => b.qualityScore - a.qualityScore);
       const bestBet = cands[0];
       const isValue = Boolean(bestBet && bestBet.eligible && bestBet.ev >= MIN_EV_PCT && bestBet.edge >= MIN_EDGE_PCT && bestBet.ev <= 18.0);
 
@@ -625,13 +695,14 @@ window.HKJCEngine = (function () {
 
       const mObj = {
         id: r.FrontEndID || r.MatchID,
+        matchId: r.MatchID || r.FrontEndID,
         status: stUp || 'PREEVENT',
         tournament: tour,
         home: r.HomeTeam,
         away: r.AwayTeam,
         kickoff: (r.KickOffTime || '').slice(0, 16).replace('T', ' '),
         had: [hadH, hadD, hadA],
-        hadVig, hdcLine, hdcVig, hilLine, hilVig, fhaVig, chlLine, chlVig, expectedCorners, bestVigMarket,
+        hadVig, hdcLine, hdcVig, hilLine, hilVig, fhaVig, chlLine, chlVig, hhaLine, hhaVig, hlhLine, hlaLine, expectedCorners, bestVigMarket,
         earlyHad, deltaH, deltaA, steam,
         hp, ap,
         models: {
@@ -643,7 +714,7 @@ window.HKJCEngine = (function () {
         },
         dc, primary, lean, tier, consensus, agree, isValue,
         directionConflict, conflictNote,
-        bestBet, candidates: cands.slice(0, 5), fhaCandidates: fhaCands, chlCandidates: chlCands, allCandidates: allCands,
+        bestBet, candidates: cands.slice(0, 5), fhaCandidates: fhaCands, chlCandidates: chlCands, hhaCandidates: hhaCands, teamGoalCandidates: teamGoalCands, allCandidates: allCands,
         fundDiffH,
       };
       const extAi = aiOverlay && aiOverlay[mObj.id];
@@ -747,8 +818,10 @@ window.HKJCEngine = (function () {
       `JSON必須包含 daily_overview (70-110字全日盤路總評) 及 matches (key為 ${JSON.stringify(ids)}，每場含 tactical_summary, odds_logic, risk_warning, ai_verdict)。嚴禁照抄範例字眼。\n` +
       '賽事數據：\n' + JSON.stringify(compact);
 
-    // Verified fast & reliable :free models (lightning first for fast 5-15s mobile response; 550B ultra backup)
+    // Verified fast & reliable :free models (plus optional user custom model override)
+    const customModel = getPref('openrouter_model', '').trim();
     const attempts = [
+      ...(customModel ? [{ model: customModel, models: [customModel, 'nvidia/nemotron-3.5-lightning:free'], reasoning: { effort: 'none' } }] : []),
       {
         model: 'nvidia/nemotron-3.5-lightning:free',
         models: ['nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-26b-a4b-it:free'],
@@ -889,6 +962,9 @@ window.HKJCEngine = (function () {
       if (String(m.status || 'PREEVENT').includes('PRE')) {
         bt.pending[m.id] = {
           home: m.home, away: m.away,
+          homeEn: (m.hp && m.hp.en) || m.home,
+          awayEn: (m.ap && m.ap.en) || m.away,
+          kickoff: m.kickoff || '',
           shin: m.models.shin.map((x) => x / 100),
           dc: m.models.dc.map((x) => x / 100),
           elo: m.models.elo.map((x) => x / 100),
@@ -898,6 +974,25 @@ window.HKJCEngine = (function () {
       }
     }
     saveFile(BACKTEST_FILE, JSON.stringify(bt));
+  }
+
+  function applyBacktestScore(bt, id, hg, ag) {
+    const pred = bt.pending[id];
+    if (!pred || bt.evaluatedIds[id]) return false;
+    const actual = hg > ag ? 0 : (hg === ag ? 1 : 2);
+    const y = [actual === 0 ? 1 : 0, actual === 1 ? 1 : 0, actual === 2 ? 1 : 0];
+    for (const k of ['shin', 'dc', 'elo', 'ml', 'ens']) {
+      const p = pred[k];
+      if (!p) continue;
+      const bs = Math.pow(p[0] - y[0], 2) + Math.pow(p[1] - y[1], 2) + Math.pow(p[2] - y[2], 2);
+      const pick = p.indexOf(Math.max(...p));
+      bt.stats[k].n += 1;
+      bt.stats[k].brier += bs;
+      if (pick === actual) bt.stats[k].hits += 1;
+    }
+    bt.evaluatedIds[id] = `${hg}-${ag}`;
+    delete bt.pending[id];
+    return true;
   }
 
   function evaluateBacktestFromCsv(rows) {
@@ -910,21 +1005,28 @@ window.HKJCEngine = (function () {
       const stUp = String(r.Status || '').toUpperCase();
       if (!scMatch || stUp.includes('PRE') || stUp.includes('FIRST') || stUp.includes('SECOND') || stUp.includes('LIVE')) continue;
       const hg = parseInt(scMatch[1], 10), ag = parseInt(scMatch[2], 10);
-      const actual = hg > ag ? 0 : (hg === ag ? 1 : 2);
-      const y = [actual === 0 ? 1 : 0, actual === 1 ? 1 : 0, actual === 2 ? 1 : 0];
-      const pred = bt.pending[id];
-      for (const k of ['shin', 'dc', 'elo', 'ml', 'ens']) {
-        const p = pred[k];
-        if (!p) continue;
-        const bs = Math.pow(p[0] - y[0], 2) + Math.pow(p[1] - y[1], 2) + Math.pow(p[2] - y[2], 2);
-        const pick = p.indexOf(Math.max(...p));
-        bt.stats[k].n += 1;
-        bt.stats[k].brier += bs;
-        if (pick === actual) bt.stats[k].hits += 1;
+      if (applyBacktestScore(bt, id, hg, ag)) updated++;
+    }
+    if (updated > 0) saveFile(BACKTEST_FILE, JSON.stringify(bt));
+    return { updated, stats: getBacktestStats(bt) };
+  }
+
+  function evaluateBacktestFromResults(recentResults) {
+    if (!Array.isArray(recentResults) || !recentResults.length) return { updated: 0, stats: getBacktestStats() };
+    const bt = loadBacktest();
+    const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const tMatch = (a, b) => {
+      const na = norm(a), nb = norm(b);
+      if (!na || !nb) return false;
+      return na === nb || (na.length >= 4 && nb.length >= 4 && (na.includes(nb) || nb.includes(na)));
+    };
+    let updated = 0;
+    for (const [id, pred] of Object.entries(bt.pending || {})) {
+      if (bt.evaluatedIds[id] || !pred.homeEn || !pred.awayEn) continue;
+      const hit = recentResults.find((ev) => tMatch(ev.home, pred.homeEn) && tMatch(ev.away, pred.awayEn));
+      if (hit && isFinite(hit.hg) && isFinite(hit.ag)) {
+        if (applyBacktestScore(bt, id, hit.hg, hit.ag)) updated++;
       }
-      bt.evaluatedIds[id] = `${hg}-${ag}`;
-      delete bt.pending[id];
-      updated++;
     }
     if (updated > 0) saveFile(BACKTEST_FILE, JSON.stringify(bt));
     return { updated, stats: getBacktestStats(bt) };
@@ -1034,7 +1136,8 @@ window.HKJCEngine = (function () {
       if (!grouped[id]) grouped[id] = [];
       grouped[id].push({
         tsFull, t: tShort, h, d, a,
-        hdcH: safeFloat(r.HDC_H), hilHi: safeFloat(r.HIL_High),
+        hdcLine: r.HDC_Line || '', hdcH: safeFloat(r.HDC_H), hdcA: safeFloat(r.HDC_A),
+        hilLine: r.HIL_Line || '', hilHi: safeFloat(r.HIL_High), hilLo: safeFloat(r.HIL_Low),
         rawRow: r,
       });
     }
@@ -1047,12 +1150,18 @@ window.HKJCEngine = (function () {
     let totalPts = 0;
     for (const [id, arr] of Object.entries(grouped)) {
       arr.sort((x, y) => x.tsFull.localeCompare(y.tsFull));
-      // Deduplicate unchanged consecutive HAD quotes
+      // Deduplicate unchanged consecutive HAD/HDC/HIL quotes
       const dedup = [];
       for (const pt of arr) {
         const last = dedup[dedup.length - 1];
-        if (!last || last.h !== pt.h || last.d !== pt.d || last.a !== pt.a) {
-          dedup.push({ t: pt.t, h: pt.h, d: pt.d, a: pt.a, hdcH: pt.hdcH, hilHi: pt.hilHi });
+        if (!last || last.h !== pt.h || last.d !== pt.d || last.a !== pt.a ||
+            last.hdcLine !== pt.hdcLine || last.hdcH !== pt.hdcH ||
+            last.hilLine !== pt.hilLine || last.hilHi !== pt.hilHi) {
+          dedup.push({
+            t: pt.t, h: pt.h, d: pt.d, a: pt.a,
+            hdcLine: pt.hdcLine, hdcH: pt.hdcH, hdcA: pt.hdcA,
+            hilLine: pt.hilLine, hilHi: pt.hilHi, hilLo: pt.hilLo,
+          });
         }
       }
       if (dedup.length) {
@@ -1080,6 +1189,7 @@ window.HKJCEngine = (function () {
 
     const hotDrops = [];
     const driftAlarms = [];
+    const ahOuMoves = [];
 
     for (const m of (matches || [])) {
       const stUp = String(m.status || 'PREEVENT').toUpperCase();
@@ -1131,13 +1241,67 @@ window.HKJCEngine = (function () {
           points: pts.map((p) => ({ label: p.t, y: p.a })),
         });
       }
+
+      // HDC (Asian Handicap) line shift or sharp odds drop
+      const hdcPts = pts.filter((p) => p.hdcH && p.hdcA);
+      if (hdcPts.length >= 2) {
+        const oHdc = hdcPts[0], cHdc = hdcPts[hdcPts.length - 1];
+        const lineChanged = oHdc.hdcLine && cHdc.hdcLine && oHdc.hdcLine !== cHdc.hdcLine;
+        const dropH = +(oHdc.hdcH - cHdc.hdcH).toFixed(2);
+        const dropA = +(oHdc.hdcA - cHdc.hdcA).toFixed(2);
+        if (lineChanged || dropH >= 0.08 || dropA >= 0.08) {
+          const isH = lineChanged ? (parseAhLine(cHdc.hdcLine) < parseAhLine(oHdc.hdcLine)) : (dropH >= dropA);
+          ahOuMoves.push({
+            match: m,
+            market: 'HDC',
+            sideLabel: lineChanged
+              ? `🎯 讓球變盤 [${oHdc.hdcLine} → ${cHdc.hdcLine}]`
+              : (isH ? `🎯 讓球主急跌 (${m.home} ${cHdc.hdcLine})` : `🎯 讓球客急跌 (${m.away} ${cHdc.hdcLine})`),
+            openOdds: isH ? oHdc.hdcH : oHdc.hdcA,
+            currOdds: isH ? cHdc.hdcH : cHdc.hdcA,
+            deltaProb: lineChanged ? 3.5 : +(Math.max(dropH, dropA) * 20).toFixed(1),
+            snapshots: hdcPts.length,
+            openTime: oHdc.t,
+            currTime: cHdc.t,
+            points: hdcPts.map((p) => ({ label: p.t, y: isH ? p.hdcH : p.hdcA })),
+          });
+        }
+      }
+
+      // HIL (Over/Under) line shift or sharp odds drop
+      const hilPts = pts.filter((p) => p.hilHi && p.hilLo);
+      if (hilPts.length >= 2) {
+        const oHil = hilPts[0], cHil = hilPts[hilPts.length - 1];
+        const lineChanged = oHil.hilLine && cHil.hilLine && oHil.hilLine !== cHil.hilLine;
+        const dropO = +(oHil.hilHi - cHil.hilHi).toFixed(2);
+        const dropU = +(oHil.hilLo - cHil.hilLo).toFixed(2);
+        if (lineChanged || dropO >= 0.08 || dropU >= 0.08) {
+          const isO = lineChanged ? (parseFloat(cHil.hilLine) > parseFloat(oHil.hilLine)) : (dropO >= dropU);
+          ahOuMoves.push({
+            match: m,
+            market: 'HIL',
+            sideLabel: lineChanged
+              ? `⚽ 大細變盤 [${oHil.hilLine} → ${cHil.hilLine}]`
+              : (isO ? `⚽ 入球大急跌 (Over ${cHil.hilLine})` : `⚽ 入球細急跌 (Under ${cHil.hilLine})`),
+            openOdds: isO ? oHil.hilHi : oHil.hilLo,
+            currOdds: isO ? cHil.hilHi : cHil.hilLo,
+            deltaProb: lineChanged ? 3.2 : +(Math.max(dropO, dropU) * 20).toFixed(1),
+            snapshots: hilPts.length,
+            openTime: oHil.t,
+            currTime: cHil.t,
+            points: hilPts.map((p) => ({ label: p.t, y: isO ? p.hilHi : p.hilLo })),
+          });
+        }
+      }
     }
 
     hotDrops.sort((a, b) => b.deltaProb - a.deltaProb);
     driftAlarms.sort((a, b) => a.deltaProb - b.deltaProb);
+    ahOuMoves.sort((a, b) => b.deltaProb - a.deltaProb);
     return {
       hotDrops: hotDrops.slice(0, 12),
       driftAlarms: driftAlarms.slice(0, 8),
+      ahOuMoves: ahOuMoves.slice(0, 12),
       trackedMatches: Object.keys(db).length,
     };
   }
@@ -1159,9 +1323,10 @@ window.HKJCEngine = (function () {
     return null;
   }
 
-  async function askBoshenSingleMatch(match, apiKey, forceRefresh = false) {
+  async function askBoshenSingleMatch(match, apiKey, forceRefresh = false, customQuestion = '') {
     if (!apiKey) return { ok: false, error: '未設定 OpenRouter 免費 API Key，請先到「設定」貼上 Key。' };
-    if (!forceRefresh) {
+    const qClean = String(customQuestion || '').trim();
+    if (!forceRefresh && !qClean) {
       const cached = getCachedSingleAi(match.id);
       if (cached) return { ok: true, cached: true, data: cached };
     }
@@ -1183,9 +1348,10 @@ window.HKJCEngine = (function () {
       expected_goals: { home: match.dc.lh, away: match.dc.la, total: match.dc.totalGoals, top_scores: match.dc.topScores },
       expected_corners: match.expectedCorners,
       odds_timeline: tlSummary,
-      top_ev_markets: (match.allCandidates || match.candidates || []).slice(0, 6).map((c) => `${c.sel} @ ${c.odds} (勝率${c.prob}%, EV ${c.ev}%, 水${c.marketVig}%)`),
+      top_ev_markets: (match.allCandidates || match.candidates || []).slice(0, 8).map((c) => `${c.sel} @ ${c.odds} (勝率${c.prob}%, EV ${c.ev}%, 水${c.marketVig}%)`),
     };
 
+    const extraQPrompt = qClean ? `\n用戶特別追問：「${qClean}」（請在 bet_plan 或 tactical_deep 中正面、具體回答此問題！）\n` : '';
     const prompt =
       '你是香港賽馬會(HKJC)頂尖足球量化專家「波神」。請用香港繁體中文（生動地道港式波經風格）針對呢一場賽事做深度單場拆局，只輸出純JSON物件，不要markdown：\n' +
       'JSON 必須包含 6 個字串欄位：\n' +
@@ -1195,9 +1361,12 @@ window.HKJCEngine = (function () {
       '4. score_view (35-55字預期入球、波膽及角球/半場走勢看法)\n' +
       '5. bet_plan (40-65字最抵實戰投注策略，講明主盤/副選及注碼心法)\n' +
       '6. avoid_warning (25-45字最應該避開嘅陷阱盤口或臨場風險)\n' +
+      extraQPrompt +
       '賽事完整數據：\n' + JSON.stringify(payload);
 
+    const customModel = getPref('openrouter_model', '').trim();
     const attempts = [
+      ...(customModel ? [{ model: customModel, models: [customModel, 'nvidia/nemotron-3.5-lightning:free'] }] : []),
       { model: 'nvidia/nemotron-3.5-lightning:free', models: ['nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-26b-a4b-it:free'] },
       { model: 'nvidia/nemotron-3-ultra-550b-a55b:free', models: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-31b-it:free'] },
     ];
@@ -1296,7 +1465,7 @@ window.HKJCEngine = (function () {
     parseCsv, analyzeAll, buildOverview, getQuotaState, checkOpenRouterQuota,
     runOpenRouterAnalysis, pullFromDriveUrl,
     recordOddsTimeline, getMatchTimeline, ingestOddsHistoryCsv, buildSteamRadar,
-    recordPredictionsForBacktest, evaluateBacktestFromCsv, getBacktestStats, getEffectiveWeights,
+    recordPredictionsForBacktest, evaluateBacktestFromCsv, evaluateBacktestFromResults, getBacktestStats, getEffectiveWeights,
     fetchMatchInjuryIntel, getCachedSingleAi, askBoshenSingleMatch,
   };
 })();

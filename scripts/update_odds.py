@@ -266,11 +266,15 @@ def main():
         for m in matches:
             w.writerow(match_to_row(m, ts))
 
-    # 2. Append PREEVENT rows to rolling 48h data/odds_history.csv (for Steam Radar)
+    # 2. Append PREEVENT rows to rolling 48h data/odds_history.csv (for Steam Radar: HAD + HDC + HIL)
     hist_path = DATA_DIR / "odds_history.csv"
     cutoff = (now_hkt - timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%S")
     existing_rows = []
-    last_had_by_fb = {}
+    last_sig_by_fb = {}
+    def _row_sig(r):
+        # Track HAD (9,10,11) + HDC (15,16,17) + HIL (18,19,20)
+        return (r[9], r[10], r[11], r[15], r[16], r[17], r[18], r[19], r[20])
+
     if hist_path.exists():
         try:
             with hist_path.open("r", encoding="utf-8", newline="") as f:
@@ -281,7 +285,7 @@ def main():
                         row_ts = row[-1]
                         if row_ts >= cutoff:
                             existing_rows.append(row)
-                            last_had_by_fb[row[0]] = (row[9], row[10], row[11])
+                            last_sig_by_fb[row[0]] = _row_sig(row)
         except Exception:
             existing_rows = []
 
@@ -290,17 +294,17 @@ def main():
         if is_live(m) or str(m.get("status") or "").upper() != "PREEVENT":
             continue
         row = match_to_row(m, ts)
-        had_sig = (row[9], row[10], row[11])
-        if not all(had_sig):
+        if not (row[9] and row[10] and row[11]):
             continue
-        if last_had_by_fb.get(row[0]) != had_sig:
+        sig = _row_sig(row)
+        if last_sig_by_fb.get(row[0]) != sig:
             existing_rows.append(row)
-            last_had_by_fb[row[0]] = had_sig
+            last_sig_by_fb[row[0]] = sig
             added_hist += 1
 
-    # Cap history at last 6000 rows to keep web page lightning fast
-    if len(existing_rows) > 6000:
-        existing_rows = existing_rows[-6000:]
+    # Cap history at last 8000 rows to keep web page lightning fast
+    if len(existing_rows) > 8000:
+        existing_rows = existing_rows[-8000:]
 
     with hist_path.open("w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
@@ -318,6 +322,9 @@ def main():
         "matches": matches,
     }, ensure_ascii=False), encoding="utf-8")
 
+    # 4. Refresh cloud recent completed results (last 48h) for reliable auto-settlement & 4-model backtesting
+    results_count = update_recent_results(now_hkt, ts)
+
     (DATA_DIR / "meta.json").write_text(json.dumps({
         "updated_at_hkt": ts,
         "updated_label": now_hkt.strftime("%m-%d %H:%M HKT"),
@@ -326,9 +333,99 @@ def main():
         "pre_count": pre_cnt,
         "history_rows": len(existing_rows),
         "history_added": added_hist,
+        "recent_results": results_count,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print(f"Done! {len(matches)} matches ({live_cnt} live, {pre_cnt} pre-match), +{added_hist} steam history rows.")
+    print(f"Done! {len(matches)} matches ({live_cnt} live, {pre_cnt} pre-match), +{added_hist} steam history rows, {results_count} recent results.")
+
+
+RESULT_LEAGUES = [
+    "uefa.champions", "uefa.europa", "uefa.europa.conf",
+    "eng.1", "eng.2", "eng.3", "eng.fa", "eng.league_cup",
+    "esp.1", "esp.2", "ger.1", "ger.2", "ita.1", "ita.2",
+    "fra.1", "fra.2", "ned.1", "por.1", "tur.1", "sco.1",
+    "jpn.1", "aus.1", "usa.1", "ksa.1", "afc.champions",
+]
+
+
+def update_recent_results(now_hkt, ts):
+    res_path = DATA_DIR / "recent_results.json"
+    by_key = {}
+    cutoff_date = (now_hkt - timedelta(days=3)).strftime("%Y%m%d")
+    if res_path.exists():
+        try:
+            old = json.loads(res_path.read_text(encoding="utf-8"))
+            for item in old.get("results") or []:
+                if str(item.get("ymd") or "") >= cutoff_date and item.get("key"):
+                    by_key[item["key"]] = item
+        except Exception:
+            pass
+
+    dates = [
+        (now_hkt - timedelta(days=1)).strftime("%Y%m%d"),
+        now_hkt.strftime("%Y%m%d"),
+    ]
+    for slug in RESULT_LEAGUES:
+        for ymd in dates:
+            url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard?dates={ymd}"
+            try:
+                req = urllib.request.Request(url, headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+                    "Accept": "application/json",
+                })
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    js = json.loads(r.read().decode("utf-8"))
+                for ev in (js.get("events") or []):
+                    comp = (ev.get("competitions") or [None])[0]
+                    if not comp:
+                        continue
+                    st_type = (comp.get("status") or {}).get("type") or {}
+                    if not st_type.get("completed"):
+                        continue
+                    comps = comp.get("competitors") or []
+                    hc = next((c for c in comps if c.get("homeAway") == "home"), None)
+                    ac = next((c for c in comps if c.get("homeAway") == "away"), None)
+                    if not hc or not ac:
+                        continue
+                    try:
+                        hg = int(hc.get("score"))
+                        ag = int(ac.get("score"))
+                    except (TypeError, ValueError):
+                        continue
+                    # Extract half-time score if linescores available
+                    ht_h = ht_a = None
+                    try:
+                        hls = hc.get("linescores") or []
+                        als = ac.get("linescores") or []
+                        if hls and als:
+                            ht_h = int(float(hls[0].get("value")))
+                            ht_a = int(float(als[0].get("value")))
+                    except Exception:
+                        ht_h = ht_a = None
+                    h_name = (hc.get("team") or {}).get("displayName") or (hc.get("team") or {}).get("shortDisplayName") or ""
+                    a_name = (ac.get("team") or {}).get("displayName") or (ac.get("team") or {}).get("shortDisplayName") or ""
+                    key = f"{slug}|{ymd}|{h_name}|{a_name}"
+                    by_key[key] = {
+                        "key": key,
+                        "slug": slug,
+                        "ymd": ymd,
+                        "home": h_name,
+                        "away": a_name,
+                        "hg": hg,
+                        "ag": ag,
+                        "htH": ht_h,
+                        "htA": ht_a,
+                    }
+            except Exception:
+                continue
+
+    items = sorted(by_key.values(), key=lambda x: (x.get("ymd") or "", x.get("slug") or ""), reverse=True)[:400]
+    res_path.write_text(json.dumps({
+        "updated_at_hkt": ts,
+        "count": len(items),
+        "results": items,
+    }, ensure_ascii=False), encoding="utf-8")
+    return len(items)
 
 
 if __name__ == "__main__":

@@ -15,9 +15,18 @@ HKT = timezone(timedelta(hours=8))
 
 LEAGUES = [
     ("eng.1", 1720), ("esp.1", 1700), ("ger.1", 1680), ("ita.1", 1685),
-    ("fra.1", 1630), ("eng.2", 1540), ("ned.1", 1560), ("por.1", 1570),
-    ("tur.1", 1530), ("jpn.1", 1480), ("uefa.champions", 1740),
+    ("fra.1", 1630), ("eng.2", 1540), ("eng.3", 1420), ("eng.4", 1340),
+    ("esp.2", 1510), ("ger.2", 1510), ("ita.2", 1500), ("fra.2", 1480),
+    ("ned.1", 1560), ("por.1", 1570), ("tur.1", 1530), ("sco.1", 1470),
+    ("jpn.1", 1480), ("aus.1", 1420), ("usa.1", 1470), ("ksa.1", 1460),
+    ("uefa.champions", 1740), ("uefa.europa", 1650), ("uefa.europa.conf", 1560),
 ]
+
+AMBIGUOUS_TOKENS = {"inter", "real", "city", "united", "sporting", "athletic", "atletico", "olympique", "union", "racing", "nacional", "dynamo", "sparta"}
+
+
+def norm_team(s):
+    return " ".join(str(s or "").lower().replace("-", " ").replace(".", " ").split())
 
 
 def fetch_json(url):
@@ -36,10 +45,10 @@ def main():
     bundle = json.loads(BUNDLE_PATH.read_text(encoding="utf-8"))
     team_db = bundle.get("team_db") or {}
 
-    # Build English lowercase -> existing Chinese keys map
+    # Build English normalized -> existing Chinese keys map
     en_to_keys = {}
     for k, v in team_db.items():
-        en = str(v.get("en") or "").strip().lower()
+        en = norm_team(v.get("en") or "")
         if en:
             en_to_keys.setdefault(en, []).append(k)
 
@@ -57,17 +66,22 @@ def main():
             for e in entries:
                 t = e.get("team") or {}
                 names = [
-                    str(t.get("displayName") or "").lower(),
-                    str(t.get("shortDisplayName") or "").lower(),
-                    str(t.get("name") or "").lower(),
+                    norm_team(t.get("displayName") or ""),
+                    norm_team(t.get("shortDisplayName") or ""),
+                    norm_team(t.get("name") or ""),
                 ]
+                names = [n for n in names if n]
                 stats = {s.get("name"): s.get("value") for s in (e.get("stats") or []) if s.get("name")}
+                stat_disp = {s.get("name"): s.get("displayValue") for s in (e.get("stats") or []) if s.get("name")}
                 gp = float(stats.get("gamesPlayed") or 0)
                 if gp < 3:
                     continue
                 gf = float(stats.get("pointsFor") or 0)
                 ga = float(stats.get("pointsAgainst") or 0)
                 pts = float(stats.get("points") or 0)
+                wins = int(stats.get("wins") or 0)
+                ties = int(stats.get("ties") or 0)
+                losses = int(stats.get("losses") or 0)
                 ppg = pts / gp
                 gf_pg = round(gf / gp, 2)
                 ga_pg = round(ga / gp, 2)
@@ -75,21 +89,35 @@ def main():
                 new_elo = int(round(base_elo + (ppg - 1.38) * 145 + gd_pg * 55))
 
                 matched_keys = set()
+                # Pass 1: exact normalized name match
                 for n in names:
-                    if not n:
-                        continue
-                    for en_key, zh_keys in en_to_keys.items():
-                        if en_key == n or (len(en_key) >= 4 and (en_key in n or n in en_key)):
-                            matched_keys.update(zh_keys)
+                    if n in en_to_keys:
+                        matched_keys.update(en_to_keys[n])
+                # Pass 2: safe token containment (skip ambiguous short generic words)
+                if not matched_keys:
+                    for n in names:
+                        if n in AMBIGUOUS_TOKENS or len(n) < 5:
+                            continue
+                        n_words = set(n.split())
+                        for en_key, zh_keys in en_to_keys.items():
+                            if en_key in AMBIGUOUS_TOKENS or len(en_key) < 5:
+                                continue
+                            ek_words = set(en_key.split())
+                            if ek_words.issubset(n_words) or n_words.issubset(ek_words):
+                                matched_keys.update(zh_keys)
+
+                form_raw = str(stat_disp.get("form") or "").strip()
+                form_str = form_raw[-5:] if form_raw else f"{wins}W-{ties}D-{losses}L"
 
                 for zk in matched_keys:
                     rec = team_db[zk]
-                    # Smooth 50/50 blend with existing rating to avoid sudden jumps
+                    # Smooth blend with existing rating to avoid sudden jumps
                     old_elo = float(rec.get("elo") or base_elo)
                     rec["elo"] = int(round(0.45 * old_elo + 0.55 * new_elo))
                     rec["xg5"] = round(0.4 * float(rec.get("xg5") or gf_pg) + 0.6 * gf_pg, 2)
                     rec["xga5"] = round(0.4 * float(rec.get("xga5") or ga_pg) + 0.6 * ga_pg, 2)
                     rec["form5"] = round(ppg, 2)
+                    rec["form_str"] = form_str
                     rec["src"] = f"ESPN-Auto ({slug})"
                     updated += 1
         except Exception as ex:
