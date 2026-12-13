@@ -2,8 +2,8 @@ name: Daily Team Elo & xG Database Maintenance
 
 on:
   schedule:
-    # 04:00 HKT daily (20:00 UTC)
-    - cron: "0 20 * * *"
+    # 04:17 HKT daily (20:17 UTC, off-peak minute)
+    - cron: "17 20 * * *"
   workflow_dispatch:
 
 permissions:

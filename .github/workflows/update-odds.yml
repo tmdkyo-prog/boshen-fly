@@ -2,7 +2,8 @@ name: Update HKJC Live Odds (Every 30m)
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    # Off-peak minutes (:13 & :43) to avoid GitHub Actions :00/:30 global cron congestion
+    - cron: "13,43 * * * *"
   workflow_dispatch:
 
 permissions:

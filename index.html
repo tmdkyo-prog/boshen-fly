@@ -2779,18 +2779,32 @@
       const dailyCapPct = Number(E.getPref('daily_cap_pct', '15')) || 15;
       const orKey = E.getPref('openrouter_key', '');
       const orModel = E.getPref('openrouter_model', '');
+      const ghPat = E.getPref('gh_pat', '');
       const scrPollMin = Number(E.getPref('scraper_poll_min', '0')) || 0;
       const q = E.getQuotaState();
       const bt = E.getBacktestStats();
 
       return `
         <div class="set-card">
-          <div class="set-title">📡 雲端自動更新設定</div>
-          <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">雲端 GitHub Actions 每 30 分鐘自動抓取馬會 8 大玩法、過去 48 小時完場賽果，並驅動 <b>24/7 模擬投注專家</b>自動巡盤與結算。</div>
+          <div class="set-title">📡 雲端自動更新 & 即時叫醒抓賠設定</div>
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">雲端 GitHub Actions 已避開整點高峰（每小時 :13 及 :43 分自動抓賠＋賽果＋跑 24/7 專家）。如想喺網頁內**隨時一鍵即刻觸發重抓**（唔使等排程），可選填個人 GitHub Token。</div>
           <label class="field-label">頁面開啟時定時自動刷新雲端最新數據</label>
-          <div class="chips" style="margin-bottom:6px;">
+          <div class="chips" style="margin-bottom:10px;">
             ${[0, 15, 30].map((m) => `<button class="chip ${scrPollMin === m ? 'active' : ''}" onclick="setScraperPollMinutes(${m})">${m === 0 ? '關閉' : `每 ${m} 分鐘`}</button>`).join('')}
           </div>
+          <label class="field-label">GitHub 個人 Token（選填 · 僅存本機 · 用於網頁即時觸發重抓）</label>
+          <input id="inpGhPat" class="search-input" type="password" value="${ghPat.replace(/"/g, '&quot;')}" placeholder="github_pat_... (只需 boshen-fly 的 Actions: Read and write 權限)" />
+          <div class="action-row">
+            <button class="btn btn-sky" onclick="saveGhPat()">💾 儲存 Token</button>
+            <button class="btn btn-pink" id="btnWakeCloud" onclick="triggerCloudWorkflowNow(true)">⚡ 立即叫醒雲端重抓</button>
+          </div>
+          <details style="margin-top:8px;font-size:11.5px;color:var(--muted);">
+            <summary style="cursor:pointer;font-weight:800;color:var(--sky-dark);">👀 點樣 30 秒拎 GitHub Token（或免 Token 手動觸發）？</summary>
+            <ol style="padding-left:18px;margin:6px 0;line-height:1.6;">
+              <li>免 Token 快捷法：<a href="https://github.com/tmdkyo-prog/boshen-fly/actions/workflows/update-odds.yml" target="_blank" rel="noopener" style="color:var(--sky-dark);font-weight:800;">點此打開 Actions 頁面</a> → 按「Run workflow」。</li>
+              <li>網頁一鍵自動法：去 GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → 揀 <b>boshen-fly</b> → 權限開 <b>Actions: Read and write</b> → 生成後貼返入上面格仔即可！</li>
+            </ol>
+          </details>
         </div>
 
         <div class="set-card">
@@ -3380,12 +3394,59 @@
     }
 
 
+    function saveGhPat() {
+      const t = (document.getElementById('inpGhPat')?.value || '').trim();
+      E.setPref('gh_pat', t);
+      showToast(t ? '已儲存 GitHub Token！以後刷新時如賠率過舊會自動叫醒雲端重抓 ⚡' : '已清除 GitHub Token');
+    }
+
+    async function triggerCloudWorkflowNow(manualClick = false) {
+      const pat = (document.getElementById('inpGhPat')?.value || E.getPref('gh_pat', '')).trim();
+      if (!pat) {
+        if (manualClick) {
+          showToast('未填 GitHub Token，正在幫你打開 GitHub Actions 手動觸發頁...');
+          window.open('https://github.com/tmdkyo-prog/boshen-fly/actions/workflows/update-odds.yml', '_blank', 'noopener');
+        }
+        return false;
+      }
+      const btn = document.getElementById('btnWakeCloud');
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ 叫醒中...'; }
+      setStatus('⚡ 正在叫醒 GitHub 雲端即時抓取馬會最新賠率...', 'running');
+      try {
+        const res = await fetch('https://api.github.com/repos/tmdkyo-prog/boshen-fly/actions/workflows/update-odds.yml/dispatches', {
+          method: 'POST',
+          headers: {
+            'Accept': 'application/vnd.github+json',
+            'Authorization': 'Bearer ' + pat,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ ref: 'main' }),
+        });
+        if (res.status === 204 || res.ok) {
+          showToast('⚡ 已成功叫醒雲端抓賠！約 35 秒後自動刷新最新賠率...');
+          setStatus('⚡ 雲端抓賠執行中，約 35 秒後自動同步...', 'running');
+          setTimeout(() => { loadWebCloudSnapshot(false, true, false); }, 35000);
+          return true;
+        } else {
+          const msg = res.status === 401 || res.status === 403 ? 'Token 權限不足（需 Actions: Read and write）' : `HTTP ${res.status}`;
+          showToast('⚠️ 觸發失敗：' + msg);
+          setStatus('⚠️ 雲端觸發失敗：' + msg, 'normal');
+          return false;
+        }
+      } catch (e) {
+        showToast('⚠️ 觸發失敗：' + e.message);
+        return false;
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '⚡ 立即叫醒雲端重抓'; }
+      }
+    }
+
     /* ================= WEB PWA ZERO-CORS CLOUD AUTO-SYNC ================= */
-    async function loadWebCloudSnapshot(runAi = true, showFx = true) {
+    async function loadWebCloudSnapshot(runAi = true, showFx = true, allowAutoWake = true) {
       const btn = document.getElementById('btnScrapeLive');
       if (btn) { btn.disabled = true; btn.textContent = '📡 同步中...'; }
       setStatus('☁️ 正在讀取雲端最新馬會賠率...', 'running');
-      setProgress(true, 12, '☁️ 正在讀取 GitHub 雲端每 30 分鐘自動抓取嘅最新賠率...', 1);
+      setProgress(true, 12, '☁️ 正在讀取 GitHub 雲端最新賠率...', 1);
       try {
         const bust = '?t=' + Date.now();
         const [metaR, liveR, histR, snapR, resR, expR] = await Promise.all([
@@ -3415,7 +3476,16 @@
         const prevCsv = E.readFile('last_latest.csv') || '';
         await processCsvData('cloud_live_odds.csv', liveR, prevCsv, runAi, showFx, histR || null);
         if (metaR && metaR.updated_label) {
-          setStatus(`☁️ 雲端更新 ${metaR.updated_label} · ${MATCHES.length} 場賽前`, 'done');
+          const updMs = Date.parse(metaR.updated_at_hkt || '');
+          const ageMins = isFinite(updMs) ? Math.round((Date.now() - updMs) / 60000) : 0;
+          if (ageMins >= 45) {
+            setStatus(`⚠️ 雲端更新 ${metaR.updated_label} (${ageMins}分前) · ${MATCHES.length} 場`, 'normal');
+            if (allowAutoWake && E.getPref('gh_pat', '').trim()) {
+              triggerCloudWorkflowNow(false);
+            }
+          } else {
+            setStatus(`☁️ 雲端更新 ${metaR.updated_label} · ${MATCHES.length} 場賽前`, 'done');
+          }
         }
       } catch (err) {
         setProgress(false);
