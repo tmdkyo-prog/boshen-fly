@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>波神帶你飛 · 馬會足球AI v2.7</title>
+  <title>波神帶你飛 · 馬會足球AI v2.9</title>
   <style>
     :root {
       /* v2.0 LuLu Piggy Football "UNITE THE TEAM" Stadium Comic Palette */
@@ -522,7 +522,7 @@
       <div style="flex:1; min-width:0;">
         <div class="hero-title-row">
           <h1 class="hero-title">波神帶你飛</h1>
-          <span class="pill-tag">🌐 v2.7 六模型專家版</span>
+          <span class="pill-tag">⚡ v2.9 實時直連版</span>
         </div>
         <div class="status-pill" id="syncStatusPill">
           <span class="dot-live"></span>
@@ -566,7 +566,7 @@
 
     <!-- Quick Action Buttons -->
     <div class="action-row">
-      <button class="btn btn-pink" id="btnScrapeLive" style="flex:1.35;" onclick="scrapeHkjcLiveNow(true)">📡 刷新雲端最新賠率</button>
+      <button class="btn btn-pink" id="btnScrapeLive" style="flex:1.35;" onclick="scrapeHkjcLiveNow(true)">📡 即時直連馬會抓賠</button>
       <button class="btn btn-sky" id="btnOpenExpert" onclick="openExpertTab()">🤖 投注專家</button>
       <button class="btn btn-sun" onclick="pickCsvFromPhone()">📁 CSV</button>
     </div>
@@ -1047,7 +1047,7 @@
           celebrateCompletion(`⚽ 分析完成！${MATCHES.length} 場 · ${valCnt} 場 +EV${settledNote} (${sec}s)`);
         }
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '📡 刷新雲端最新賠率'; }
+        if (btn) { btn.disabled = false; btn.textContent = '📡 即時直連馬會抓賠'; }
       }
     }
 
@@ -2786,11 +2786,11 @@
 
       return `
         <div class="set-card">
-          <div class="set-title">📡 雲端自動更新 & 即時叫醒抓賠設定</div>
-          <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">雲端 GitHub Actions 已避開整點高峰（每小時 :13 及 :43 分自動抓賠＋賽果＋跑 24/7 專家）。如想喺網頁內**隨時一鍵即刻觸發重抓**（唔使等排程），可選填個人 GitHub Token。</div>
-          <label class="field-label">頁面開啟時定時自動刷新雲端最新數據</label>
+          <div class="set-title">📡 即時直連馬會 & 定時刷新設定</div>
+          <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">已升級為<b>瀏覽器即時直連馬會 GraphQL</b>！一開網頁或按「📡 即時直連馬會抓賠」即 2 秒抓最新 8 大玩法＋走地比數角球，唔使等雲端排程；同時背景自動載入 48 小時落飛歷史與完場賽果。</div>
+          <label class="field-label">頁面開啟時定時自動直連馬會更新賠率</label>
           <div class="chips" style="margin-bottom:10px;">
-            ${[0, 15, 30].map((m) => `<button class="chip ${scrPollMin === m ? 'active' : ''}" onclick="setScraperPollMinutes(${m})">${m === 0 ? '關閉' : `每 ${m} 分鐘`}</button>`).join('')}
+            ${[0, 5, 15].map((m) => `<button class="chip ${scrPollMin === m ? 'active' : ''}" onclick="setScraperPollMinutes(${m})">${m === 0 ? '關閉' : `每 ${m} 分鐘`}</button>`).join('')}
           </div>
           <label class="field-label">GitHub 個人 Token（選填 · 僅存本機 · 用於網頁即時觸發重抓）</label>
           <input id="inpGhPat" class="search-input" type="password" value="${ghPat.replace(/"/g, '&quot;')}" placeholder="github_pat_... (只需 boshen-fly 的 Actions: Read and write 權限)" />
@@ -3492,17 +3492,47 @@
         setStatus(`⚠️ 雲端同步失敗：${err.message}`, 'normal');
         showToast('⚠️ 雲端同步失敗：' + err.message);
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '📡 刷新雲端最新賠率'; }
+        if (btn) { btn.disabled = false; btn.textContent = '📡 即時直連馬會抓賠'; }
       }
     }
 
-    // Override scrapeHkjcLiveNow on Web PWA to fetch zero-CORS cloud snapshot (fallback to direct if available)
+    // Direct Real-Time HKJC Scraping on Web PWA (verified ACAO: *), with cloud history/results hydration & automatic fallback!
     const _origScrapeLive = scrapeHkjcLiveNow;
     scrapeHkjcLiveNow = async function (runAi = true) {
       if (window.AndroidBridge && window.AndroidBridge.httpRequestAsync) {
         return _origScrapeLive(runAi);
       }
-      return loadWebCloudSnapshot(runAi, true);
+      const btn = document.getElementById('btnScrapeLive');
+      if (btn) { btn.disabled = true; btn.textContent = '📡 直連馬會中...'; }
+      setStatus('📡 正在即時直連馬會抓取最新 8 大玩法賠率...', 'running');
+      setProgress(true, 12, '📡 正在直連香港賽馬會 GraphQL 抓取實時賠率與走地比數...', 1);
+      try {
+        const bust = '?t=' + Date.now();
+        const [liveRes, histR, resR, expR] = await Promise.all([
+          SCR.pollLiveOdds(),
+          fetch('data/odds_history.csv' + bust).then((r) => r.ok ? r.text() : '').catch(() => ''),
+          fetch('data/recent_results.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch('data/expert_ledger.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
+        ]);
+        if (resR && Array.isArray(resR.results)) RECENT_RESULTS = resR.results;
+        if (expR && EXP) EXP.hydrateFromCloud(expR, false);
+        const mergedHist = histR || liveRes.historyCsv || E.readFile('last_history.csv') || '';
+        if (mergedHist) {
+          E.ingestOddsHistoryCsv(mergedHist);
+          if (SCR && SCR.ingestHistoryCsv) SCR.ingestHistoryCsv(mergedHist);
+        }
+        const prevCsv = E.readFile('last_latest.csv') || '';
+        await processCsvData('hkjc_live_direct.csv', liveRes.liveCsv, prevCsv, runAi, true, mergedHist || null);
+        const liveCnt = (liveRes.matches || []).filter((m) => SCR.isLiveMatch(m)).length;
+        setStatus(`🟢 即時直連馬會 ${nowTimeStr()} · ${MATCHES.length} 賽前 / ${liveCnt} 走地`, 'done');
+        showToast(`📡 即時直連馬會成功！已更新 ${liveRes.matches.length} 場最新賠率 ⚽`);
+      } catch (err) {
+        console.warn('Direct HKJC live scrape failed, falling back to cloud snapshot:', err);
+        showToast('⚠️ 直連馬會受阻，自動改讀雲端快照...');
+        return loadWebCloudSnapshot(runAi, true, true);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '📡 即時直連馬會抓賠'; }
+      }
     };
 
     async function boot() {
@@ -3516,7 +3546,11 @@
         if (bundleTxt) BUNDLE = JSON.parse(bundleTxt);
       } catch (_) {}
 
-      if (!window.AndroidBridge && location.protocol.startsWith('http')) { const hasOrKey = Boolean(E.getPref('openrouter_key', '').trim()); await loadWebCloudSnapshot(hasOrKey, true); return; }
+      if (!window.AndroidBridge && location.protocol.startsWith('http')) {
+        const hasOrKey = Boolean(E.getPref('openrouter_key', '').trim());
+        await scrapeHkjcLiveNow(hasOrKey);
+        return;
+      }
       let latestCsv = E.readFile('last_latest.csv');
       let earlyCsv = E.readFile('last_early.csv');
       let historyCsv = E.readFile('last_history.csv');

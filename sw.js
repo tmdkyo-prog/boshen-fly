@@ -1,4 +1,4 @@
-const CACHE_NAME = 'boshen-fly-v2.8.1';
+const CACHE_NAME = 'boshen-fly-v2.9';
 const STATIC_ASSETS = [
   './',
   './index.html',
