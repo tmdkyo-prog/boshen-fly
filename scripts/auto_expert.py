@@ -316,15 +316,39 @@ def predict_steam_momentum(shin, hp, ap, both_real):
     return [v / s for v in raw]
 
 
+ZH_ALIASES = {
+    "曼聯": ["manchester united"], "曼城": ["manchester city"], "熱刺": ["tottenham hotspur", "tottenham"],
+    "水晶宮": ["crystal palace"], "阿仙奴": ["arsenal"], "車路士": ["chelsea"], "利物浦": ["liverpool"],
+    "紐卡素": ["newcastle united"], "韋斯咸": ["west ham united"], "狼隊": ["wolverhampton"],
+    "白禮頓": ["brighton"], "諾定咸森林": ["nottingham forest"], "阿士東維拉": ["aston villa"],
+    "維京": ["viking"], "咸卡": ["hamarkameratene", "hamkam"], "波杜基林特": ["bodoglimt"],
+    "薩普斯堡": ["sarpsborg"], "洛辛堡": ["rosenborg"], "莫迪": ["molde"], "白蘭恩": ["brann"],
+}
+
+
 def norm_name(s):
-    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+    txt = str(s or "").lower()
+    txt = re.sub(r"\butd\b", "united", txt)
+    txt = re.sub(r"\bst\b", "saint", txt)
+    txt = re.sub(r"\b(fc|fk|bk|sc|cf|ac|sk|ik|afc|if|sv|08|04|05)\b", " ", txt)
+    return re.sub(r"[^a-z0-9]", "", txt)
 
 
-def team_match(a, b):
-    na, nb = norm_name(a), norm_name(b)
-    if not na or not nb:
+def team_match(espn_name, target_en, target_zh=""):
+    ne = norm_name(espn_name)
+    if not ne:
         return False
-    return na == nb or (len(na) >= 4 and len(nb) >= 4 and (na in nb or nb in na))
+    cands = []
+    if target_en:
+        cands.append(norm_name(target_en))
+    if target_zh and target_zh in ZH_ALIASES:
+        cands.extend(norm_name(a) for a in ZH_ALIASES[target_zh])
+    for nc in cands:
+        if not nc:
+            continue
+        if ne == nc or (len(ne) >= 4 and len(nc) >= 4 and (ne in nc or nc in ne)):
+            return True
+    return False
 
 
 def eval_leg(leg, hg, ag):
@@ -399,7 +423,7 @@ def lookup_score(item, by_id, recent_results):
     if item["marketType"] != "FHA" and item.get("frontEndId") in by_id:
         hg, ag = by_id[item["frontEndId"]]
         return hg, ag, "馬會 CSV"
-    hit = next((ev for ev in recent_results if team_match(ev.get("home"), item.get("homeEn")) and team_match(ev.get("away"), item.get("awayEn"))), None)
+    hit = next((ev for ev in recent_results if team_match(ev.get("home"), item.get("homeEn"), item.get("home")) and team_match(ev.get("away"), item.get("awayEn"), item.get("away"))), None)
     if hit:
         if item["marketType"] == "FHA":
             if hit.get("htH") is not None and hit.get("htA") is not None:

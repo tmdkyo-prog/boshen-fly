@@ -507,15 +507,36 @@ window.HKJCSimBet = (function () {
     return [parseInt(m[1], 10), parseInt(m[2], 10)];
   }
 
+  const ZH_ALIASES = {
+    '曼聯': ['manchester united'], '曼城': ['manchester city'], '熱刺': ['tottenham hotspur', 'tottenham'],
+    '水晶宮': ['crystal palace'], '阿仙奴': ['arsenal'], '車路士': ['chelsea'], '利物浦': ['liverpool'],
+    '紐卡素': ['newcastle united'], '韋斯咸': ['west ham united'], '狼隊': ['wolverhampton'],
+    '白禮頓': ['brighton'], '諾定咸森林': ['nottingham forest'], '阿士東維拉': ['aston villa'],
+    '維京': ['viking'], '咸卡': ['hamarkameratene', 'hamkam'], '波杜基林特': ['bodoglimt'],
+    '薩普斯堡': ['sarpsborg'], '洛辛堡': ['rosenborg'], '莫迪': ['molde'], '白蘭恩': ['brann'],
+  };
+
   function normName(s) {
-    return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    return String(s || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\butd\b/g, 'united')
+      .replace(/\bst\b/g, 'saint')
+      .replace(/\b(fc|fk|bk|sc|cf|ac|sk|ik|afc|if|sv|08|04|05)\b/g, ' ')
+      .replace(/[^a-z0-9]/g, '');
   }
 
-  function teamMatch(a, b) {
-    const na = normName(a), nb = normName(b);
-    if (!na || !nb) return false;
-    if (na === nb) return true;
-    if (na.length >= 4 && nb.length >= 4 && (na.includes(nb) || nb.includes(na))) return true;
+  function teamMatch(espnName, targetEn, targetZh) {
+    const ne = normName(espnName);
+    if (!ne) return false;
+    const cands = [];
+    if (targetEn) cands.push(normName(targetEn));
+    if (targetZh && ZH_ALIASES[targetZh]) ZH_ALIASES[targetZh].forEach((a) => cands.push(normName(a)));
+    for (const nc of cands) {
+      if (!nc) continue;
+      if (ne === nc) return true;
+      if (ne.length >= 4 && nc.length >= 4 && (ne.includes(nc) || nc.includes(ne))) return true;
+    }
     return false;
   }
 
@@ -595,7 +616,7 @@ window.HKJCSimBet = (function () {
         if (bet.status !== 'PENDING') continue;
         const target = leg || bet;
         if (leg && leg.status !== 'PENDING') continue;
-        const hit = recentResults.find((ev) => teamMatch(ev.home, target.homeEn) && teamMatch(ev.away, target.awayEn));
+        const hit = recentResults.find((ev) => teamMatch(ev.home, target.homeEn, target.home) && teamMatch(ev.away, target.awayEn, target.away));
         if (!hit) continue;
         const isFha = target.marketType === 'FHA';
         const gH = isFha ? hit.htH : hit.hg;
@@ -668,7 +689,7 @@ window.HKJCSimBet = (function () {
         if (bet.status !== 'PENDING') continue;
         const target = leg || bet;
         if (leg && leg.status !== 'PENDING') continue;
-        const hit = espnCompleted.find((ev) => teamMatch(ev.home, target.homeEn) && teamMatch(ev.away, target.awayEn));
+        const hit = espnCompleted.find((ev) => teamMatch(ev.home, target.homeEn, target.home) && teamMatch(ev.away, target.awayEn, target.away));
         if (!hit) continue;
         if (leg) {
           const res = evaluateLegResult(leg, hit.hg, hit.ag);

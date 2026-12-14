@@ -183,14 +183,49 @@ window.BoshenExpert = (function () {
     };
   }
 
+  const ZH_ALIASES = {
+    '曼聯': ['manchester united', 'man utd'], '曼城': ['manchester city'], '熱刺': ['tottenham hotspur', 'tottenham'],
+    '水晶宮': ['crystal palace'], '阿仙奴': ['arsenal'], '車路士': ['chelsea'], '利物浦': ['liverpool'],
+    '紐卡素': ['newcastle united', 'newcastle'], '韋斯咸': ['west ham united', 'west ham'],
+    '狼隊': ['wolverhampton wanderers', 'wolves'], '白禮頓': ['brighton hove albion', 'brighton'],
+    '諾定咸森林': ['nottingham forest'], '阿士東維拉': ['aston villa'], '般尼茅夫': ['bournemouth'],
+    '愛華頓': ['everton'], '富咸': ['fulham'], '賓福特': ['brentford'], '李斯特城': ['leicester city'],
+    '修咸頓': ['southampton'], '葉士域治': ['ipswich town'], '列斯聯': ['leeds united'],
+    '維京': ['viking'], '咸卡': ['hamarkameratene', 'hamkam'], '波杜基林特': ['bodoglimt', 'bodo glimt'],
+    '薩普斯堡': ['sarpsborg'], '洛辛堡': ['rosenborg'], '莫迪': ['molde'], '白蘭恩': ['brann'],
+    '特林素': ['tromso'], '費德列斯達': ['fredrikstad'], '華拉倫加': ['valerenga'],
+    '辛迪夫佐特': ['sandefjord'], '利尼史特朗': ['lillestrom'], '基斯迪辛特': ['kristiansund'],
+    '拿玻里': ['napoli'], 'AC米蘭': ['ac milan', 'milan'], '國際米蘭': ['inter milan', 'internazionale'],
+    '祖雲達斯': ['juventus'], '羅馬': ['roma'], '拉素': ['lazio'], '阿特蘭大': ['atalanta'],
+    '皇家馬德里': ['real madrid'], '巴塞隆拿': ['barcelona'], '馬德里體育會': ['atletico madrid'],
+    '拜仁慕尼黑': ['bayern munich'], '多蒙特': ['borussia dortmund', 'dortmund'], '利華古遜': ['bayer leverkusen'],
+    '巴黎聖日耳門': ['paris saint germain', 'psg'],
+  };
+
   function normName(s) {
-    return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    return String(s || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\butd\b/g, 'united')
+      .replace(/\bst\b/g, 'saint')
+      .replace(/\b(fc|fk|bk|sc|cf|ac|sk|ik|afc|if|sv|vfl|tsg|rb|08|04|05|1899)\b/g, ' ')
+      .replace(/[^a-z0-9]/g, '');
   }
 
-  function teamMatch(a, b) {
-    const na = normName(a), nb = normName(b);
-    if (!na || !nb) return false;
-    return na === nb || (na.length >= 4 && nb.length >= 4 && (na.includes(nb) || nb.includes(na)));
+  function teamMatch(espnName, targetEn, targetZh) {
+    const ne = normName(espnName);
+    if (!ne) return false;
+    const cands = [];
+    if (targetEn) cands.push(normName(targetEn));
+    if (targetZh && ZH_ALIASES[targetZh]) {
+      ZH_ALIASES[targetZh].forEach((a) => cands.push(normName(a)));
+    }
+    for (const nc of cands) {
+      if (!nc) continue;
+      if (ne === nc) return true;
+      if (ne.length >= 4 && nc.length >= 4 && (ne.includes(nc) || nc.includes(ne))) return true;
+    }
+    return false;
   }
 
   function buildBetReflection(b) {
@@ -252,7 +287,7 @@ window.BoshenExpert = (function () {
       return { hg: byId[item.frontEndId][0], ag: byId[item.frontEndId][1], src: '馬會 CSV' };
     }
     if (Array.isArray(recentResults)) {
-      const hit = recentResults.find((ev) => teamMatch(ev.home, item.homeEn) && teamMatch(ev.away, item.awayEn));
+      const hit = recentResults.find((ev) => teamMatch(ev.home, item.homeEn, item.home) && teamMatch(ev.away, item.awayEn, item.away));
       if (hit) {
         if (item.marketType === 'FHA') {
           if (hit.htH != null && hit.htA != null) return { hg: hit.htH, ag: hit.htA, src: '雲端半場賽果' };
@@ -591,6 +626,20 @@ window.BoshenExpert = (function () {
     return settlePending(ledger, [], espnResults);
   }
 
+  async function autoSettleOnly(csvRows, recentResults) {
+    const ledger = loadLedger();
+    if (!ledger.bets.some((b) => b.status === 'PENDING')) return { ledger, settledCount: 0 };
+    let settledNow = settlePending(ledger, csvRows, recentResults);
+    const espnSettled = await settleFromEspnLive(ledger);
+    if (espnSettled.length) settledNow = settledNow.concat(espnSettled);
+    if (settledNow.length > 0) {
+      reflectAndEvolve(ledger, settledNow);
+      ledger.updatedAt = nowTs();
+      saveLedger(ledger);
+    }
+    return { ledger, settledCount: settledNow.length };
+  }
+
   async function runAutoCycle(matches, csvRows, recentResults) {
     const ledger = loadLedger();
     let settledNow = settlePending(ledger, csvRows, recentResults);
@@ -807,6 +856,6 @@ window.BoshenExpert = (function () {
 
   return {
     loadLedger, saveLedger, hydrateFromCloud, resetLedger,
-    getStats, runAutoCycle, manualSettleExpertBet, generateAiDebrief,
+    getStats, autoSettleOnly, runAutoCycle, manualSettleExpertBet, generateAiDebrief,
   };
 })();

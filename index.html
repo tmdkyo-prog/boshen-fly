@@ -1024,12 +1024,16 @@
           await sleep(80);
         }
 
-        setProgress(true, 92, '④ 檢查並自動結算進行中的單場/角球/多串注單...', 4);
+        setProgress(true, 92, '④ 自動結算個人注單 & 模擬投注專家完場賽事...', 4);
         let settledNote = '';
         const stNow = S.loadState();
         if (stNow.bets.some((b) => b.status === 'PENDING')) {
           const sRes = await S.autoSettlePendingBets(rows, RECENT_RESULTS);
-          if (sRes.settledCount > 0) settledNote = ` · 已自動結算 ${sRes.settledCount} 注`;
+          if (sRes.settledCount > 0) settledNote += ` · 個人結算 ${sRes.settledCount} 注`;
+        }
+        if (EXP && EXP.autoSettleOnly) {
+          const eRes = await EXP.autoSettleOnly(rows, RECENT_RESULTS);
+          if (eRes.settledCount > 0) settledNote += ` · 專家自動結算 ${eRes.settledCount} 注`;
         }
 
         setProgress(true, 100, '⚡ 波神帶你飛全部分析完成！', 5);
