@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>波神帶你飛 · 馬會足球AI v2.9</title>
+  <title>波神帶你飛 · 馬會足球AI v2.9.2</title>
   <style>
     :root {
       /* v2.0 LuLu Piggy Football "UNITE THE TEAM" Stadium Comic Palette */
@@ -522,7 +522,7 @@
       <div style="flex:1; min-width:0;">
         <div class="hero-title-row">
           <h1 class="hero-title">波神帶你飛</h1>
-          <span class="pill-tag">⚡ v2.9 實時直連版</span>
+          <span class="pill-tag">⚡ v2.9.2 實時直連版</span>
         </div>
         <div class="status-pill" id="syncStatusPill">
           <span class="dot-live"></span>
@@ -696,11 +696,11 @@
 
   <input type="file" id="browserFileInput" accept=".csv,text/csv" style="display:none;" />
   <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none;" />
-  <script src="engine.js"></script>
-  <script src="sim_bet.js"></script>
-  <script src="share_card.js"></script>
-  <script src="hkjc_scraper.js"></script>
-  <script src="expert_agent.js"></script>
+  <script src="engine.js?v=2.9.2"></script>
+  <script src="sim_bet.js?v=2.9.2"></script>
+  <script src="share_card.js?v=2.9.2"></script>
+  <script src="hkjc_scraper.js?v=2.9.2"></script>
+  <script src="expert_agent.js?v=2.9.2"></script>
   <script>
     const E = window.HKJCEngine;
     const S = window.HKJCSimBet;
@@ -2048,7 +2048,8 @@
             </div>
 
             <div class="action-row" style="margin-top:10px;">
-              <button class="btn btn-pink" style="flex:1;" onclick="runExpertNow()">⚡ 立即巡盤落注 & 結算</button>
+              <button class="btn btn-pink" style="flex:1;" onclick="runExpertNow()">⚡ 巡盤落注</button>
+              <button class="btn btn-grass" style="flex:1;" onclick="settleExpertNow()">⚖️ 自動結算</button>
               <button class="btn btn-sky" style="flex:0 0 auto;" id="btnExpertAi" onclick="runExpertAiDebrief()">✨ AI復盤</button>
             </div>
             <div class="action-row" style="margin-top:7px;">
@@ -2233,6 +2234,23 @@
                 暫時未有模擬投注記錄 🐷<br/>按頂部 <b>🎯 今日重心推薦 · 一鍵出飛</b> 或去 <b>🤖 投注專家</b> 睇專家示範落注！
               </div>`}
           </div>`)}`;
+    }
+
+    async function settleExpertNow() {
+      if (!EXP || !EXP.autoSettleOnly) return;
+      setStatus('⚖️ 正在向雲端賽果及 ESPN 核對專家完場賽事...', 'running');
+      try {
+        const r = await EXP.autoSettleOnly(LAST_RAW_ROWS, RECENT_RESULTS);
+        render();
+        setStatus(`⚖️ 專家結算檢查完成 (${nowTimeStr()})`, 'done');
+        if (r.settledCount > 0) {
+          celebrateCompletion(`⚖️ 專家已自動結算 ${r.settledCount} 注並更新經驗規則！`);
+        } else {
+          showToast('已核對馬會 CSV、雲端賽果與 ESPN，暫無新完場可結算注單');
+        }
+      } catch (e) {
+        showToast('⚠️ 結算失敗：' + e.message);
+      }
     }
 
     async function runExpertNow() {
