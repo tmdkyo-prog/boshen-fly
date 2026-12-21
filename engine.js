@@ -351,10 +351,8 @@ window.HKJCEngine = (function () {
   // Model 6: Bayesian Smart-Money Steam & Attack/Defense Mismatch Momentum Model
   function predictSteamMomentum(shin, deltaH, deltaA, hp, ap, bothReal) {
     const eps = 1e-4;
-    // Smart money log-odds shift from pre-match steam (amplifies genuine sharp moves)
     const steamShiftH = Math.max(-0.22, Math.min(0.22, (deltaH || 0) * 0.045));
     const steamShiftA = Math.max(-0.22, Math.min(0.22, (deltaA || 0) * 0.045));
-    // Attack vs opponent defense mismatch + rest fatigue edge
     let mismatchH = 0, mismatchA = 0;
     if (bothReal) {
       const attEdgeH = (hp.xg5 - 1.35) + (ap.xga5 - 1.35);
@@ -370,6 +368,86 @@ window.HKJCEngine = (function () {
     ];
     const s = raw[0] + raw[1] + raw[2];
     return [raw[0] / s, raw[1] / s, raw[2] / s];
+  }
+
+  // Model 7: Negative Binomial (Overdispersed Fat-Tail) Goal Distribution Model
+  // Captures blowout/chaotic match variance that standard Poisson underestimates
+  function nbPmf(lam, alpha) {
+    const r = 1 / Math.max(0.02, alpha);
+    const p = r / (r + lam);
+    const out = [Math.pow(p, r)];
+    for (let k = 1; k <= MAX_GOALS; k++) {
+      out.push(out[k - 1] * ((r + k - 1) / k) * (1 - p));
+    }
+    const s = out.reduce((a, b) => a + b, 0);
+    return out.map((x) => x / Math.max(1e-9, s));
+  }
+
+  function predictNegBin(lh, la, eloGap) {
+    // Higher overdispersion for high-tempo matches or large Elo mismatches
+    const alpha = Math.min(0.32, 0.10 + Math.max(0, (lh + la - 2.4) * 0.04) + Math.min(0.08, Math.abs(eloGap || 0) / 3000));
+    const ph = nbPmf(Math.max(0.25, lh), alpha);
+    const pa = nbPmf(Math.max(0.25, la), alpha);
+    let pH = 0, pD = 0, pA = 0;
+    for (let i = 0; i <= MAX_GOALS; i++) {
+      for (let j = 0; j <= MAX_GOALS; j++) {
+        const pr = ph[i] * pa[j];
+        if (i > j) pH += pr;
+        else if (i === j) pD += pr;
+        else pA += pr;
+      }
+    }
+    const s = Math.max(1e-6, pH + pD + pA);
+    return [pH / s, pD / s, pA / s];
+  }
+
+  // Model 8: Cross-Pool Structural Model (infers 1X2 strength from HKJC HHA + FHA pools)
+  function predictCrossPool(shin, hhaLine, hhaH, hhaD, hhaA, fhaH, fhaD, fhaA) {
+    let pH = shin[0], pD = shin[1], pA = shin[2];
+    let weightSum = 1.0;
+
+    // Signal A: HHA (European Handicap -1 or +1) structural margin signal
+    if (hhaLine !== null && hhaH && hhaD && hhaA && Math.abs(hhaLine) === 1) {
+      const hs = devigShin([hhaH, hhaD, hhaA]);
+      if (hhaLine === -1) {
+        // Home -1: Home Win = HHA-H (win by 2+) + HHA-D (win by 1)
+        const implH = Math.min(0.92, hs[0] + hs[1]);
+        const rem = Math.max(0.08, 1 - implH);
+        const daRatio = shin[1] / Math.max(0.05, shin[1] + shin[2]);
+        pH += 0.9 * implH;
+        pD += 0.9 * rem * daRatio;
+        pA += 0.9 * rem * (1 - daRatio);
+        weightSum += 0.9;
+      } else if (hhaLine === 1) {
+        // Home +1: Away Win = HHA-A (away win by 2+) + HHA-D (away win by 1)
+        const implA = Math.min(0.92, hs[2] + hs[1]);
+        const rem = Math.max(0.08, 1 - implA);
+        const hdRatio = shin[0] / Math.max(0.05, shin[0] + shin[1]);
+        pA += 0.9 * implA;
+        pH += 0.9 * rem * hdRatio;
+        pD += 0.9 * rem * (1 - hdRatio);
+        weightSum += 0.9;
+      }
+    }
+
+    // Signal B: FHA (Half-Time 1X2) early-dominance structural signal
+    if (fhaH && fhaD && fhaA) {
+      const fs = devigShin([fhaH, fhaD, fhaA]);
+      // Map HT dominance to FT tilt: higher HT H/(H+A) edge shifts FT probabilities
+      const htEdge = (fs[0] - fs[2]) * 0.35;
+      const ftH = Math.max(0.04, Math.min(0.90, shin[0] + htEdge * 0.22));
+      const ftA = Math.max(0.04, Math.min(0.90, shin[2] - htEdge * 0.22));
+      const ftD = Math.max(0.08, 1 - ftH - ftA);
+      const fsSum = ftH + ftD + ftA;
+      pH += 0.55 * (ftH / fsSum);
+      pD += 0.55 * (ftD / fsSum);
+      pA += 0.55 * (ftA / fsSum);
+      weightSum += 0.55;
+    }
+
+    const out = [pH / weightSum, pD / weightSum, pA / weightSum];
+    const s = out[0] + out[1] + out[2];
+    return [out[0] / s, out[1] / s, out[2] / s];
   }
 
   function kellyPct(p, o) {
@@ -501,17 +579,18 @@ window.HKJCEngine = (function () {
       const bothReal = hp.src !== 'Market-Implied Prior' && ap.src !== 'Market-Implied Prior';
       const anyReal = hp.src !== 'Market-Implied Prior' || ap.src !== 'Market-Implied Prior';
       const steamP = predictSteamMomentum(shin, deltaH, deltaA, hp, ap, bothReal);
+      const negbinP = predictNegBin(dc.lh, dc.la, hp.elo - ap.elo);
+      const crosspoolP = predictCrossPool(
+        shin, parseAhLine(r.HHA_Line), safeFloat(r.HHA_H), safeFloat(r.HHA_D), safeFloat(r.HHA_A),
+        safeFloat(r.FHA_H), safeFloat(r.FHA_D), safeFloat(r.FHA_A)
+      );
       const w = getEffectiveWeights(anyReal, bothReal);
 
-      // 2. 6-Model Log-Odds / Geometric Probability Pooling + Bayesian Market-Anchor Shrinkage
+      // 2. 8-Model Log-Odds / Geometric Probability Pooling + Bayesian Market-Anchor Shrinkage
       const eps = 1e-4;
+      const mods = [shin, dc.probs, eloP, mlP, skellamP, steamP, negbinP, crosspoolP];
       const geoRaw = [0, 1, 2].map((i) => Math.exp(
-        w[0] * Math.log(Math.max(eps, shin[i])) +
-        w[1] * Math.log(Math.max(eps, dc.probs[i])) +
-        w[2] * Math.log(Math.max(eps, eloP[i])) +
-        w[3] * Math.log(Math.max(eps, mlP[i])) +
-        w[4] * Math.log(Math.max(eps, skellamP[i])) +
-        w[5] * Math.log(Math.max(eps, steamP[i]))
+        mods.reduce((acc, m, k) => acc + w[k] * Math.log(Math.max(eps, m[i])), 0)
       ));
       const geoSum = geoRaw.reduce((a, b) => a + b, 0);
       let ens = geoRaw.map((x) => x / geoSum);
@@ -531,10 +610,10 @@ window.HKJCEngine = (function () {
       const order = [0, 1, 2].sort((a, b) => ens[b] - ens[a]);
       const topIdx = order[0], secIdx = order[1];
       const topP = ens[topIdx];
-      const mods = [shin, dc.probs, eloP, mlP, skellamP, steamP];
       const agree = mods.filter((m) => m.indexOf(Math.max(...m)) === topIdx).length;
       const meanT = mods.reduce((s, m) => s + m[topIdx], 0) / mods.length;
       const stdT = Math.sqrt(mods.reduce((s, m) => s + Math.pow(m[topIdx] - meanT, 2), 0) / mods.length);
+      const uncertainty = +Math.min(1, stdT / 0.18).toFixed(2);
       const consensus = +Math.max(0, Math.min(100, (agree / mods.length) * 70 + (1 - Math.min(stdT, 0.25) / 0.25) * 30)).toFixed(1);
 
       const names1x2 = ['主勝', '和局', '客勝'];
@@ -567,6 +646,10 @@ window.HKJCEngine = (function () {
 
         c.eligible = eligible;
         c.rejectReason = rejectReason;
+        // Apply Uncertainty Kelly Haircut: high model dispersion shrinks Kelly stake by up to 40%
+        if (c.kelly > 0 && uncertainty > 0) {
+          c.kelly = +(c.kelly * (1 - 0.40 * uncertainty)).toFixed(2);
+        }
         // Risk-adjusted ranking: rewards Kelly log-growth, reasonable EV, high hit rate, low vig
         c.qualityScore = +(
           (eligible ? 100 : -100) +
@@ -762,9 +845,11 @@ window.HKJCEngine = (function () {
           ml: mlP.map((x) => +(x * 100).toFixed(1)),
           skellam: skellamP.map((x) => +(x * 100).toFixed(1)),
           steam: steamP.map((x) => +(x * 100).toFixed(1)),
+          negbin: negbinP.map((x) => +(x * 100).toFixed(1)),
+          crosspool: crosspoolP.map((x) => +(x * 100).toFixed(1)),
           ens: ens.map((x) => +(x * 100).toFixed(1)),
         },
-        dc, primary, lean, tier, consensus, agree, isValue,
+        dc, primary, lean, tier, consensus, agree, uncertainty, isValue,
         directionConflict, conflictNote,
         bestBet, candidates: cands.slice(0, 5), fhaCandidates: fhaCands, chlCandidates: chlCands, hhaCandidates: hhaCands, teamGoalCandidates: teamGoalCands, allCandidates: allCands,
         fundDiffH,
@@ -986,7 +1071,7 @@ window.HKJCEngine = (function () {
   /* ==================== v2.0 SELF-CALIBRATING BACKTEST ENGINE ==================== */
   const BACKTEST_FILE = 'model_backtest_v2.json';
 
-  const MODEL_KEYS = ['shin', 'dc', 'elo', 'ml', 'skellam', 'steam', 'ens'];
+  const MODEL_KEYS = ['shin', 'dc', 'elo', 'ml', 'skellam', 'steam', 'negbin', 'crosspool', 'ens'];
 
   function loadBacktest() {
     try {
@@ -1022,6 +1107,8 @@ window.HKJCEngine = (function () {
           ml: m.models.ml.map((x) => x / 100),
           skellam: (m.models.skellam || m.models.shin).map((x) => x / 100),
           steam: (m.models.steam || m.models.shin).map((x) => x / 100),
+          negbin: (m.models.negbin || m.models.dc).map((x) => x / 100),
+          crosspool: (m.models.crosspool || m.models.shin).map((x) => x / 100),
           ens: m.models.ens.map((x) => x / 100),
         };
       }
@@ -1102,15 +1189,15 @@ window.HKJCEngine = (function () {
   }
 
   function getEffectiveWeights(anyReal, bothReal) {
-    // 6-Model Weights: [shin, dc, elo, ml, skellam, steam]
+    // 8-Model Weights: [shin, dc, elo, ml, skellam, steam, negbin, crosspool]
     const base = !anyReal
-      ? [0.30, 0.24, 0.04, 0.14, 0.18, 0.10]
-      : (!bothReal ? [0.25, 0.22, 0.09, 0.16, 0.17, 0.11] : [0.21, 0.20, 0.14, 0.17, 0.16, 0.12]);
+      ? [0.24, 0.18, 0.03, 0.11, 0.15, 0.08, 0.09, 0.12]
+      : (!bothReal ? [0.20, 0.16, 0.08, 0.13, 0.14, 0.09, 0.09, 0.11] : [0.16, 0.16, 0.12, 0.14, 0.13, 0.10, 0.09, 0.10]);
     if (getPref('auto_calibrate', 'true') !== 'true') return base;
     const st = getBacktestStats();
     // Gently adapt ensemble weights once >= 12 real post-match results are logged
     if (!st.shin || st.shin.n < 12) return base;
-    const keys = ['shin', 'dc', 'elo', 'ml', 'skellam', 'steam'];
+    const keys = ['shin', 'dc', 'elo', 'ml', 'skellam', 'steam', 'negbin', 'crosspool'];
     const invBriers = keys.map((k) => 1 / Math.max(0.25, (st[k] && st[k].brier) || 0.60));
     const sumInv = invBriers.reduce((a, b) => a + b, 0);
     const learned = invBriers.map((v) => v / sumInv);

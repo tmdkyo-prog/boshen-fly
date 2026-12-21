@@ -166,6 +166,17 @@ window.BoshenExpert = (function () {
       roi: g.stake > 0 ? +((g.profit / g.stake) * 100).toFixed(1) : 0,
     }));
 
+    const clvs = [];
+    for (const b of st.bets) {
+      if (b.betType === 'PARLAY' && Array.isArray(b.legs)) {
+        b.legs.forEach((l) => { if (typeof l.clvPct === 'number') clvs.push(l.clvPct); });
+      } else if (typeof b.clvPct === 'number') {
+        clvs.push(b.clvPct);
+      }
+    }
+    const avgClvPct = clvs.length ? +(clvs.reduce((a, x) => a + x, 0) / clvs.length).toFixed(2) : null;
+    const beatClvPct = clvs.length ? +((clvs.filter((x) => x > 0).length / clvs.length) * 100).toFixed(1) : null;
+
     return {
       initialBankroll: st.initialBankroll,
       cash: +st.cash.toFixed(2),
@@ -178,6 +189,7 @@ window.BoshenExpert = (function () {
       settledCount: settled.length,
       singleStats: { count: singles.length, profit: +sProfit.toFixed(1), roi: sStake > 0 ? +((sProfit / sStake) * 100).toFixed(1) : 0 },
       parlayStats: { count: parlays.length, profit: +pProfit.toFixed(1), roi: pStake > 0 ? +((pProfit / pStake) * 100).toFixed(1) : 0 },
+      clv: { count: clvs.length, avgClvPct, beatClvPct },
       equityCurve,
       byMarket,
     };
@@ -626,17 +638,72 @@ window.BoshenExpert = (function () {
     return settlePending(ledger, [], espnResults);
   }
 
+  function setRiskProfile(profileKey) {
+    const ledger = loadLedger();
+    const st = ledger.strategy;
+    if (profileKey === 'CONSERVATIVE') {
+      st.minEv = 3.2; st.minProb = 46; st.maxOdds = 2.8; st.kellyScale = 0.75;
+      st.parlayMinEv = 6.5; st.parlayMinHitProb = 30; st.parlayScale = 0.7;
+      st.modeLabel = '🛡️ 保守穩健模式';
+    } else if (profileKey === 'AGGRESSIVE') {
+      st.minEv = 2.0; st.minProb = 38; st.maxOdds = 4.0; st.kellyScale = 1.25;
+      st.parlayMinEv = 4.2; st.parlayMinHitProb = 22; st.parlayScale = 1.2;
+      st.modeLabel = '🚀 進取滾雪球模式';
+    } else {
+      st.minEv = 2.5; st.minProb = 40; st.maxOdds = 3.6; st.kellyScale = 1.0;
+      st.parlayMinEv = 5.0; st.parlayMinHitProb = 25; st.parlayScale = 1.0;
+      st.modeLabel = '⚖️ 穩健平衡模式';
+    }
+    st.profileKey = profileKey;
+    ledger.updatedAt = nowTs();
+    saveLedger(ledger);
+    return ledger;
+  }
+
+  function updateClvFromCsv(ledger, csvRows) {
+    if (!Array.isArray(csvRows) || !csvRows.length) return;
+    const byId = {};
+    for (const r of csvRows) {
+      if (String(r.Status || 'PREEVENT').toUpperCase().includes('PRE') && r.FrontEndID) byId[r.FrontEndID] = r;
+    }
+    const f = (v) => { const n = parseFloat(v); return isFinite(n) && n > 1 ? n : null; };
+    const getOdd = (r, mt, side) => {
+      if (mt === 'HAD') return side === 'H' ? f(r.HAD_H) : (side === 'D' ? f(r.HAD_D) : f(r.HAD_A));
+      if (mt === 'HDC') return side === 'H' ? f(r.HDC_H) : f(r.HDC_A);
+      if (mt === 'HIL') return side === 'OVER' ? f(r.HIL_High) : f(r.HIL_Low);
+      if (mt === 'HHA') return side === 'H' ? f(r.HHA_H) : (side === 'D' ? f(r.HHA_D) : f(r.HHA_A));
+      if (mt === 'HLH') return side === 'OVER' ? f(r.HLH_High) : f(r.HLH_Low);
+      if (mt === 'HLA') return side === 'OVER' ? f(r.HLA_High) : f(r.HLA_Low);
+      return null;
+    };
+    const apply = (item) => {
+      const r = byId[item.frontEndId];
+      if (!r) return;
+      const closeOd = getOdd(r, item.marketType, item.side);
+      const placed = Number(item.odds || 0);
+      if (closeOd && placed > 1) {
+        item.closingOdds = closeOd;
+        item.clvPct = +(((placed / closeOd) - 1) * 100).toFixed(2);
+      }
+    };
+    for (const b of ledger.bets) {
+      if (b.betType === 'PARLAY') (b.legs || []).forEach(apply);
+      else apply(b);
+    }
+  }
+
   async function autoSettleOnly(csvRows, recentResults) {
     const ledger = loadLedger();
-    if (!ledger.bets.some((b) => b.status === 'PENDING')) return { ledger, settledCount: 0 };
+    updateClvFromCsv(ledger, csvRows);
+    if (!ledger.bets.some((b) => b.status === 'PENDING')) { saveLedger(ledger); return { ledger, settledCount: 0 }; }
     let settledNow = settlePending(ledger, csvRows, recentResults);
     const espnSettled = await settleFromEspnLive(ledger);
     if (espnSettled.length) settledNow = settledNow.concat(espnSettled);
     if (settledNow.length > 0) {
       reflectAndEvolve(ledger, settledNow);
       ledger.updatedAt = nowTs();
-      saveLedger(ledger);
     }
+    saveLedger(ledger);
     return { ledger, settledCount: settledNow.length };
   }
 
@@ -678,9 +745,17 @@ window.BoshenExpert = (function () {
       let bestS = null, bestSSc = -1e9;
       let bestP = null, bestPSc = -1e9;
       for (const c of pool) {
+        // Steam Trap Filter: skip bets where sharp money is heavily moving against our side
+        let steamBoost = 1.0;
+        if (c.marketType === 'HAD' || c.marketType === 'HDC') {
+          if (c.side === 'H' && (m.deltaH || 0) <= -2.0) continue;
+          if (c.side === 'A' && (m.deltaA || 0) <= -2.0) continue;
+          if ((c.side === 'H' && (m.deltaH || 0) >= 1.2) || (c.side === 'A' && (m.deltaA || 0) >= 1.2)) steamBoost = 1.12;
+        }
         const wM = Number(mw[c.marketType] || 1.0);
         const vigBonus = Math.max(0, (13 - (c.marketVig || 10)) * 0.12);
-        const sc = (c.ev * Math.sqrt(c.prob / 100) + vigBonus) * wM;
+        const uncFactor = 1 - 0.25 * Number(m.uncertainty || 0);
+        const sc = (c.ev * Math.sqrt(c.prob / 100) + vigBonus) * wM * steamBoost * uncFactor;
         if (c.odds >= 1.40 && c.odds <= Number(strat.maxOdds || 3.6) && c.prob >= Number(strat.minProb || 40) && c.ev >= Number(strat.minEv || 2.5) && c.ev <= 16.0) {
           if (sc > bestSSc) { bestSSc = sc; bestS = c; }
         }
@@ -696,6 +771,7 @@ window.BoshenExpert = (function () {
     parlayPool.sort((a, b) => b.sc - a.sc);
 
     let placedSingles = 0, placedParlays = 0;
+    const pickedSingleIds = new Set();
 
     // Track A: Top Single
     for (const { m, c } of singlePicks.slice(0, 1)) {
@@ -718,19 +794,21 @@ window.BoshenExpert = (function () {
         marketType: c.marketType, side: c.side, line: Number(c.line || 0),
         sel: c.sel, odds: Number(c.odds), prob: Number(c.prob), ev: Number(c.ev), vig: Number(c.marketVig || 10),
         stake,
-        reason: `【單注重心·6模型 ${m.agree}/6】勝率 ${c.prob}% · EV +${c.ev}% · 抽水 ${c.marketVig || 10}%`,
+        reason: `【單注重心·8模型 ${m.agree}/8】勝率 ${c.prob}% · EV +${c.ev}% · 抽水 ${c.marketVig || 10}%`,
         status: 'PENDING', resultCode: null, resultLabel: '待開賽 / 進行中',
         scoreStr: null, payout: 0, profit: 0, settledBy: null, settledAt: null, reflection: null,
       });
       ledger.cash = +(ledger.cash - stake).toFixed(2);
       todayStake += stake;
+      pickedSingleIds.add(m.id);
       placedSingles++;
     }
 
-    // Track B: Dynamic Multi-Parlay (2x1 / 3x1 / 3x4) if >= 2 independent +EV legs qualify
+    // Track B: Anti-Overlap Dynamic Multi-Parlay (exclude matches already picked for Single!)
+    const parlayPoolClean = parlayPool.filter((x) => !pickedSingleIds.has(x.m.id));
     const pendParlays = ledger.bets.filter((b) => b.status === 'PENDING' && b.betType === 'PARLAY').length;
     if (pendParlays < Number(strat.maxPendingParlays || 2) && (pending.length + placedSingles) < Number(strat.maxPending || 6)) {
-      const pOpt = evalBestParlay(parlayPool, strat, equity, ledger.cash, dailyCap - todayStake);
+      const pOpt = evalBestParlay(parlayPoolClean, strat, equity, ledger.cash, dailyCap - todayStake);
       if (pOpt) {
         ledger.bets.unshift({
           betId: 'EXPP_' + Date.now(),
@@ -855,7 +933,7 @@ window.BoshenExpert = (function () {
   }
 
   return {
-    loadLedger, saveLedger, hydrateFromCloud, resetLedger,
+    loadLedger, saveLedger, hydrateFromCloud, resetLedger, setRiskProfile,
     getStats, autoSettleOnly, runAutoCycle, manualSettleExpertBet, generateAiDebrief,
   };
 })();

@@ -300,7 +300,9 @@ def predict_ah_ou_skellam(shin, hdc_line, hdc_shin, hil_line, hil_shin):
     return [p_h / s, p_d / s, p_a / s]
 
 
-def predict_steam_momentum(shin, hp, ap, both_real):
+def predict_steam_momentum(shin, delta_h, delta_a, hp, ap, both_real):
+    s_h = max(-0.22, min(0.22, (delta_h or 0.0) * 0.045))
+    s_a = max(-0.22, min(0.22, (delta_a or 0.0) * 0.045))
     mismatch_h = 0.0
     if both_real:
         att_h = (hp["xg5"] - 1.35) + (ap["xga5"] - 1.35)
@@ -308,12 +310,135 @@ def predict_steam_momentum(shin, hp, ap, both_real):
         rest_e = max(-4, min(4, hp.get("rest", 6) - ap.get("rest", 6))) * 0.015
         mismatch_h = max(-0.18, min(0.18, (att_h - att_a) * 0.12 + rest_e))
     raw = [
-        max(1e-4, shin[0]) * math.exp(mismatch_h),
-        max(1e-4, shin[1]),
-        max(1e-4, shin[2]) * math.exp(-mismatch_h),
+        max(1e-4, shin[0]) * math.exp(s_h + mismatch_h),
+        max(1e-4, shin[1]) * math.exp(-0.25 * abs(s_h - s_a)),
+        max(1e-4, shin[2]) * math.exp(s_a - mismatch_h),
     ]
     s = sum(raw)
     return [v / s for v in raw]
+
+
+def nb_pmf(lam, alpha):
+    r = 1.0 / max(0.02, alpha)
+    p = r / (r + lam)
+    out = [p ** r]
+    for k in range(1, MAX_GOALS + 1):
+        out.append(out[-1] * ((r + k - 1.0) / k) * (1.0 - p))
+    s = max(1e-9, sum(out))
+    return [x / s for x in out]
+
+
+def predict_negbin(lh, la, elo_gap):
+    alpha = min(0.32, 0.10 + max(0.0, (lh + la - 2.4) * 0.04) + min(0.08, abs(elo_gap) / 3000.0))
+    ph = nb_pmf(max(0.25, lh), alpha)
+    pa = nb_pmf(max(0.25, la), alpha)
+    p_h = p_d = p_a = 0.0
+    for i in range(MAX_GOALS + 1):
+        for j in range(MAX_GOALS + 1):
+            pr = ph[i] * pa[j]
+            if i > j:
+                p_h += pr
+            elif i == j:
+                p_d += pr
+            else:
+                p_a += pr
+    s = max(1e-6, p_h + p_d + p_a)
+    return [p_h / s, p_d / s, p_a / s]
+
+
+def predict_crosspool(shin, hha_line, hha_h, hha_d, hha_a, fha_h, fha_d, fha_a):
+    p_h, p_d, p_a, w_sum = shin[0], shin[1], shin[2], 1.0
+    if hha_line is not None and hha_h and hha_d and hha_a and abs(hha_line) == 1.0:
+        hs = devig_shin([hha_h, hha_d, hha_a])
+        if hha_line == -1.0:
+            impl_h = min(0.92, hs[0] + hs[1])
+            rem = max(0.08, 1.0 - impl_h)
+            da_r = shin[1] / max(0.05, shin[1] + shin[2])
+            p_h += 0.9 * impl_h
+            p_d += 0.9 * rem * da_r
+            p_a += 0.9 * rem * (1.0 - da_r)
+            w_sum += 0.9
+        elif hha_line == 1.0:
+            impl_a = min(0.92, hs[2] + hs[1])
+            rem = max(0.08, 1.0 - impl_a)
+            hd_r = shin[0] / max(0.05, shin[0] + shin[1])
+            p_a += 0.9 * impl_a
+            p_h += 0.9 * rem * hd_r
+            p_d += 0.9 * rem * (1.0 - hd_r)
+            w_sum += 0.9
+    if fha_h and fha_d and fha_a:
+        fs = devig_shin([fha_h, fha_d, fha_a])
+        ht_edge = (fs[0] - fs[2]) * 0.35
+        ft_h = max(0.04, min(0.90, shin[0] + ht_edge * 0.22))
+        ft_a = max(0.04, min(0.90, shin[2] - ht_edge * 0.22))
+        ft_d = max(0.08, 1.0 - ft_h - ft_a)
+        fs_s = ft_h + ft_d + ft_a
+        p_h += 0.55 * (ft_h / fs_s)
+        p_d += 0.55 * (ft_d / fs_s)
+        p_a += 0.55 * (ft_a / fs_s)
+        w_sum += 0.55
+    out = [p_h / w_sum, p_d / w_sum, p_a / w_sum]
+    s = sum(out)
+    return [v / s for v in out]
+
+
+def load_early_steam_map():
+    hist_path = DATA_DIR / "odds_history.csv"
+    early = {}
+    if not hist_path.exists():
+        return early
+    try:
+        with hist_path.open("r", encoding="utf-8", newline="") as f:
+            for r in csv.DictReader(f):
+                if "PRE" not in str(r.get("Status") or "PREEVENT").upper():
+                    continue
+                fid = r.get("FrontEndID") or r.get("MatchID")
+                if fid and fid not in early:
+                    eh, ed, ea = safe_float(r.get("HAD_H")), safe_float(r.get("HAD_D")), safe_float(r.get("HAD_A"))
+                    if eh and ed and ea:
+                        early[fid] = devig_shin([eh, ed, ea])
+    except Exception:
+        pass
+    return early
+
+
+def update_clv(ledger, csv_rows):
+    by_id = {}
+    for r in csv_rows:
+        if "PRE" in str(r.get("Status") or "PREEVENT").upper() and r.get("FrontEndID"):
+            by_id[r["FrontEndID"]] = r
+
+    def _lookup_odd(r, mt, side):
+        if mt == "HAD":
+            return safe_float(r.get("HAD_H" if side == "H" else ("HAD_D" if side == "D" else "HAD_A")))
+        if mt == "HDC":
+            return safe_float(r.get("HDC_H" if side == "H" else "HDC_A"))
+        if mt == "HIL":
+            return safe_float(r.get("HIL_High" if side == "OVER" else "HIL_Low"))
+        if mt == "HHA":
+            return safe_float(r.get("HHA_H" if side == "H" else ("HHA_D" if side == "D" else "HHA_A")))
+        if mt == "HLH":
+            return safe_float(r.get("HLH_High" if side == "OVER" else "HLH_Low"))
+        if mt == "HLA":
+            return safe_float(r.get("HLA_High" if side == "OVER" else "HLA_Low"))
+        return None
+
+    def _apply(item):
+        r = by_id.get(item.get("frontEndId"))
+        if not r:
+            return
+        close_od = _lookup_odd(r, item.get("marketType"), item.get("side"))
+        placed = float(item.get("odds") or 0)
+        if close_od and close_od > 1.0 and placed > 1.0:
+            item["closingOdds"] = close_od
+            item["clvPct"] = round(((placed / close_od) - 1.0) * 100.0, 2)
+
+    for b in ledger.get("bets") or []:
+        if b.get("betType") == "PARLAY":
+            for leg in b.get("legs") or []:
+                _apply(leg)
+        else:
+            _apply(b)
 
 
 ZH_ALIASES = {
@@ -797,6 +922,7 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
 
     single_picks = []
     parlay_pool = []
+    early_steam = load_early_steam_map()
 
     for r in csv_rows:
         st_up = str(r.get("Status") or "PREEVENT").upper().strip()
@@ -838,23 +964,35 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
         hil_vig = round(calc_overround([hil_hi, hil_lo]), 1) if (hil_hi and hil_lo) else 0.0
         hil_shin = devig_shin([hil_hi, hil_lo]) if hil_vig > 0 else [0.5, 0.5]
 
-        # 6-Model Ensemble
+        eshin = early_steam.get(fid)
+        delta_h = round((shin[0] - eshin[0]) * 100.0, 2) if eshin else 0.0
+        delta_a = round((shin[2] - eshin[2]) * 100.0, 2) if eshin else 0.0
+
+        # 8-Model Quant Ensemble
         dc = fit_dc(shin, hil_line, hil_shin, hdc_line, hdc_shin, hdc_h, hdc_a, hp, ap)
         elo_p = predict_elo(hp, ap)
         ml_p = predict_ml(weights, shin, hil_line, hil_shin, hdc_line, hp, ap)
         skellam_p = predict_ah_ou_skellam(shin, hdc_line, hdc_shin, hil_line, hil_shin)
         both_real = ("Market-Implied" not in str(hp.get("src") or "")) and ("Market-Implied" not in str(ap.get("src") or ""))
-        steam_p = predict_steam_momentum(shin, hp, ap, both_real)
+        steam_p = predict_steam_momentum(shin, delta_h, delta_a, hp, ap, both_real)
+        negbin_p = predict_negbin(dc["lh"], dc["la"], hp["elo"] - ap["elo"])
+        crosspool_p = predict_crosspool(
+            shin, parse_ah_line(r.get("HHA_Line")), safe_float(r.get("HHA_H")), safe_float(r.get("HHA_D")), safe_float(r.get("HHA_A")),
+            safe_float(r.get("FHA_H")), safe_float(r.get("FHA_D")), safe_float(r.get("FHA_A")),
+        )
 
-        w = [0.21, 0.20, 0.14, 0.17, 0.16, 0.12] if both_real else [0.30, 0.24, 0.04, 0.14, 0.18, 0.10]
-        mods = [shin, dc["probs"], elo_p, ml_p, skellam_p, steam_p]
-        geo = [math.exp(sum(w[k] * math.log(max(1e-4, mods[k][i])) for k in range(6))) for i in range(3)]
+        w = [0.16, 0.16, 0.12, 0.14, 0.13, 0.10, 0.09, 0.10] if both_real else [0.24, 0.18, 0.03, 0.11, 0.15, 0.08, 0.09, 0.12]
+        mods = [shin, dc["probs"], elo_p, ml_p, skellam_p, steam_p, negbin_p, crosspool_p]
+        geo = [math.exp(sum(w[k] * math.log(max(1e-4, mods[k][i])) for k in range(8))) for i in range(3)]
         gs = sum(geo)
         ens = [x / gs for x in geo]
 
         top_idx = max(range(3), key=lambda i: ens[i])
         agree = sum(1 for m in mods if max(range(3), key=lambda i: m[i]) == top_idx)
-        consensus = round((agree / 6.0) * 100.0, 1)
+        mean_t = sum(m[top_idx] for m in mods) / 8.0
+        std_t = math.sqrt(sum((m[top_idx] - mean_t) ** 2 for m in mods) / 8.0)
+        uncertainty = min(1.0, std_t / 0.18)
+        consensus = round((agree / 8.0) * 100.0, 1)
 
         cands = []
         for idx, (lbl, od, side) in enumerate((("主勝 HAD-H", had_h, "H"), ("和局 HAD-D", had_d, "D"), ("客勝 HAD-A", had_a, "A"))):
@@ -882,9 +1020,18 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
         best_s = best_p = None
         best_s_sc = best_p_sc = -1e9
         for c in cands:
+            # Steam Trap Filter: skip bets where sharp money is heavily drifting AGAINST our side (>= 2.0%)
+            steam_boost = 1.0
+            if c["marketType"] in ("HAD", "HDC"):
+                if c["side"] == "H" and delta_h <= -2.0:
+                    continue
+                if c["side"] == "A" and delta_a <= -2.0:
+                    continue
+                if (c["side"] == "H" and delta_h >= 1.2) or (c["side"] == "A" and delta_a >= 1.2):
+                    steam_boost = 1.12
             w_m = float(mw.get(c["marketType"], 1.0))
             vig_bonus = max(0.0, (13.0 - c["vig"]) * 0.12)
-            sc = (c["ev"] * math.sqrt(c["prob"] / 100.0) + vig_bonus) * w_m
+            sc = (c["ev"] * math.sqrt(c["prob"] / 100.0) + vig_bonus) * w_m * steam_boost * (1.0 - 0.25 * uncertainty)
             if 1.40 <= c["odds"] <= max_odds and c["prob"] >= min_prob and min_ev <= c["ev"] <= 16.0:
                 if sc > best_s_sc:
                     best_s_sc, best_s = sc, c
@@ -893,7 +1040,7 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
                     best_p_sc, best_p = sc, c
 
         if best_s:
-            single_picks.append((best_s_sc, r, hp, ap, best_s, agree))
+            single_picks.append((best_s_sc, r, hp, ap, best_s, agree, uncertainty))
         if best_p:
             parlay_pool.append((best_p_sc, r, hp, ap, best_p))
 
@@ -901,14 +1048,15 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
     parlay_pool.sort(key=lambda x: x[0], reverse=True)
 
     placed = 0
+    picked_single_ids = set()
     # Track A: Place 1 top Single bet
-    for sc, r, hp, ap, c, agree in single_picks[:1]:
+    for sc, r, hp, ap, c, agree, unc in single_picks[:1]:
         if len(pending) + placed >= int(strat.get("maxPending", 6)):
             break
         p = c["prob"] / 100.0
         b_od = c["odds"] - 1.0
         raw_k = max(0.0, (p * b_od - (1.0 - p)) / max(0.01, b_od))
-        k_pct = min(4.0, raw_k * 0.25 * 100.0 * float(strat.get("kellyScale", 1.0)))
+        k_pct = min(4.0, raw_k * 0.25 * 100.0 * float(strat.get("kellyScale", 1.0)) * (1.0 - 0.35 * unc))
         min_req = HDC_MIN_TOTAL if c["marketType"] == "HDC" else 10
         raw_stake = max(min_req, round((equity * max(0.8, k_pct) / 100.0) / 10.0) * 10)
         rem_cap = daily_cap - today_stake
@@ -918,11 +1066,12 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
             else:
                 continue
 
+        fid_s = r.get("FrontEndID") or r.get("MatchID")
         bet = {
             "betId": f"EXP_{int(now_hkt.timestamp())}_S",
             "betType": "SINGLE",
             "placedAt": ts[:16].replace("T", " "),
-            "frontEndId": r.get("FrontEndID") or r.get("MatchID"),
+            "frontEndId": fid_s,
             "tournament": r.get("Tournament") or "",
             "kickoff": str(r.get("KickOffTime") or "")[:16].replace("T", " "),
             "home": r.get("HomeTeam") or "",
@@ -938,7 +1087,7 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
             "ev": c["ev"],
             "vig": c["vig"],
             "stake": int(raw_stake),
-            "reason": f"【單注重心·6模型 {agree}/6】勝率 {c['prob']}% · EV +{c['ev']}% · 抽水 {c['vig']}%",
+            "reason": f"【單注重心·8模型 {agree}/8】勝率 {c['prob']}% · EV +{c['ev']}% · 抽水 {c['vig']}%",
             "status": "PENDING",
             "resultCode": None,
             "resultLabel": "待開賽 / 進行中",
@@ -952,13 +1101,15 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
         ledger["cash"] = round(ledger["cash"] - bet["stake"], 2)
         ledger["bets"].insert(0, bet)
         today_stake += bet["stake"]
+        picked_single_ids.add(fid_s)
         placed += 1
 
-    # Track B: Dynamically decide whether to place a Smart Multi-Parlay (2x1 / 3x1 / 3x4)
+    # Track B: Anti-Overlap Smart Multi-Parlay (exclude matches already picked for Single!)
+    parlay_pool_clean = [x for x in parlay_pool if (x[1].get("FrontEndID") or x[1].get("MatchID")) not in picked_single_ids]
     pending_parlays = sum(1 for b in ledger["bets"] if b.get("status") == "PENDING" and b.get("betType") == "PARLAY")
     if pending_parlays < int(strat.get("maxPendingParlays", 2)) and (len(pending) + placed) < int(strat.get("maxPending", 6)):
         rem_cap = daily_cap - today_stake
-        parlay_opt = eval_best_parlay(parlay_pool, strat, equity, ledger["cash"], rem_cap)
+        parlay_opt = eval_best_parlay(parlay_pool_clean, strat, equity, ledger["cash"], rem_cap)
         if parlay_opt:
             p_bet = {
                 "betId": f"EXPP_{int(now_hkt.timestamp())}",
@@ -1033,14 +1184,16 @@ def main():
         except Exception:
             pass
 
+    update_clv(ledger, csv_rows)
     settled_now = settle_pending(ledger, csv_rows, recent_results, ts)
     reflect_and_evolve(ledger, settled_now, ts)
     placed_now = scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts)
 
-    ledger["version"] = "2.7"
+    ledger["version"] = "3.0"
+    ledger["name"] = "波神自主投注專家 AI (8大模型·單注/多串·CLV防重疊)"
     ledger["updatedAt"] = ts
     LEDGER_PATH.write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"AutoExpert v2.7 done: settled {len(settled_now)}, placed {placed_now}, cash HK${ledger['cash']}")
+    print(f"AutoExpert v3.0 done: settled {len(settled_now)}, placed {placed_now}, cash HK${ledger['cash']}")
 
 
 if __name__ == "__main__":

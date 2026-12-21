@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>波神帶你飛 · 馬會足球AI v2.9.2</title>
+  <title>波神帶你飛 · 馬會足球AI v3.0</title>
   <style>
     :root {
       /* v2.0 LuLu Piggy Football "UNITE THE TEAM" Stadium Comic Palette */
@@ -522,7 +522,7 @@
       <div style="flex:1; min-width:0;">
         <div class="hero-title-row">
           <h1 class="hero-title">波神帶你飛</h1>
-          <span class="pill-tag">⚡ v2.9.2 實時直連版</span>
+          <span class="pill-tag">⚡ v3.0 八模型專家版</span>
         </div>
         <div class="status-pill" id="syncStatusPill">
           <span class="dot-live"></span>
@@ -540,7 +540,7 @@
       <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
       <div class="prog-steps">
         <span id="ps1">① 讀賠率/CLV</span>
-        <span id="ps2">② 6模型+全8玩法</span>
+        <span id="ps2">② 8模型+全8玩法</span>
         <span id="ps3">③ AI點評/回測</span>
         <span id="ps4">④ 自動結算</span>
       </div>
@@ -696,11 +696,11 @@
 
   <input type="file" id="browserFileInput" accept=".csv,text/csv" style="display:none;" />
   <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none;" />
-  <script src="engine.js?v=2.9.2"></script>
-  <script src="sim_bet.js?v=2.9.2"></script>
-  <script src="share_card.js?v=2.9.2"></script>
-  <script src="hkjc_scraper.js?v=2.9.2"></script>
-  <script src="expert_agent.js?v=2.9.2"></script>
+  <script src="engine.js?v=3.0"></script>
+  <script src="sim_bet.js?v=3.0"></script>
+  <script src="share_card.js?v=3.0"></script>
+  <script src="hkjc_scraper.js?v=3.0"></script>
+  <script src="expert_agent.js?v=3.0"></script>
   <script>
     const E = window.HKJCEngine;
     const S = window.HKJCSimBet;
@@ -997,8 +997,8 @@
         E.evaluateBacktestFromCsv(rows);
         if (RECENT_RESULTS.length) E.evaluateBacktestFromResults(RECENT_RESULTS);
 
-        setProgress(true, 55, `② 執行 6 大模型 + 全 8 玩法分析 (${rows.length} 場)...`, 2);
-        setStatus(`6 大模型演算中 (${rows.length} 場)...`, 'running');
+        setProgress(true, 55, `② 執行 8 大模型 + 全 8 玩法分析 (${rows.length} 場)...`, 2);
+        setStatus(`8 大模型演算中 (${rows.length} 場)...`, 'running');
         await sleep(120);
 
         MATCHES = E.analyzeAll(rows, earlyRows, BUNDLE, null);
@@ -1587,7 +1587,7 @@
             <div class="teams-name">${m.home}<span class="vs-dot">vs</span>${m.away}</div>
             <div>
               <div class="lean-pill ${m.directionConflict ? 'warn' : ''}">${m.lean}</div>
-              <div class="cons-sub tnum">共識 ${m.consensus}% (${m.agree}/6)</div>
+              <div class="cons-sub tnum">共識 ${m.consensus}% (${m.agree}/8)</div>
             </div>
           </div>
           <div class="pbar-wrap">
@@ -2001,12 +2001,12 @@
           </div>
 
           <div class="set-card">
-            <div class="set-title">🧠 6大模型賽後自動回測榜 (Brier Score 越低越準)</div>
-            <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">已記錄待回測賽事：<b>${bt.pendingCount}</b> 場 · 滿 12 場完場賽果後自動微調 6 模型權重。</div>
+            <div class="set-title">🧠 8大模型賽後自動回測榜 (Brier Score 越低越準)</div>
+            <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">已記錄待回測賽事：<b>${bt.pendingCount}</b> 場 · 滿 12 場完場賽果後自動微調 8 模型權重。</div>
             <table class="tbl tnum">
               <thead><tr><th>模型</th><th>回測場數</th><th>命中率</th><th>Brier Score</th></tr></thead>
               <tbody>
-                ${[['shin', '⚖️ Shin 市場還原'], ['dc', '🎯 Dixon-Coles'], ['elo', '📈 Elo+xG'], ['ml', '🤖 ML 校準'], ['skellam', '⚡ 讓球大細Skellam'], ['steam', '🔥 資金動能貝氏'], ['ens', '🏆 波神6模型融合']].map(([k, lbl]) => `
+                ${[['shin', '⚖️ Shin 市場還原'], ['dc', '🎯 Dixon-Coles'], ['elo', '📈 Elo+xG'], ['ml', '🤖 ML 校準'], ['skellam', '⚡ 讓球大細Skellam'], ['steam', '🔥 資金動能貝氏'], ['negbin', '🎲 負二項肥尾進球'], ['crosspool', '🧩 跨池HHA+FHA'], ['ens', '🏆 波神8模型融合']].map(([k, lbl]) => `
                   <tr class="${k === 'ens' ? 'hl' : ''}"><td>${lbl}</td><td>${(bt[k] && bt[k].n) || 0}</td><td>${bt[k] && bt[k].acc !== null ? bt[k].acc + '%' : '-'}</td><td>${bt[k] && bt[k].brier !== null ? bt[k].brier : '-'}</td></tr>`).join('')}
               </tbody>
             </table>
@@ -2060,14 +2060,19 @@
           </div>
 
           <div class="set-card">
-            <div class="set-title">⚙️ 專家動態進化規則（單注 / 多串雙軌 Feedback Loop）</div>
+            <div class="set-title">⚙️ 專家風格切換 & 動態進化規則（8模型 · 防重疊 · 落飛避雷）</div>
+            <div class="chips" style="margin-bottom:8px;">
+              <button class="chip ${strat.profileKey === 'CONSERVATIVE' ? 'active' : ''}" onclick="setExpertProfile('CONSERVATIVE')">🛡️ 保守穩健</button>
+              <button class="chip ${(!strat.profileKey || strat.profileKey === 'BALANCED') ? 'active' : ''}" onclick="setExpertProfile('BALANCED')">⚖️ 穩健平衡</button>
+              <button class="chip ${strat.profileKey === 'AGGRESSIVE' ? 'active' : ''}" onclick="setExpertProfile('AGGRESSIVE')">🚀 進取滾雪球</button>
+            </div>
             <div class="cmp-grid tnum">
               <div class="cmp-pill"><div class="k">🎫 單注門檻 / 注碼</div><div class="v">EV ≥ +${strat.minEv || 2.5}% · ${strat.kellyScale || 1.0}x 凱利</div></div>
-              <div class="cmp-pill"><div class="k">🎀 多串門檻 / 注碼</div><div class="v">滾雪球 ≥ +${strat.parlayMinEv || 5.0}% · ${strat.parlayScale || 1.0}x</div></div>
+              <div class="cmp-pill"><div class="k">🎀 多串門檻 / 防重疊</div><div class="v">滾雪球 ≥ +${strat.parlayMinEv || 5.0}% · 禁重疊膽</div></div>
               <div class="cmp-pill"><div class="k">📊 單注實戰 ROI</div><div class="v" style="color:${es.singleStats.profit >= 0 ? '#198241' : '#D43059'};">${es.singleStats.count}注 (${es.singleStats.roi >= 0 ? '+' : ''}${es.singleStats.roi}%)</div></div>
               <div class="cmp-pill"><div class="k">🎀 多串實戰 ROI</div><div class="v" style="color:${es.parlayStats.profit >= 0 ? '#198241' : '#D43059'};">${es.parlayStats.count}條 (${es.parlayStats.roi >= 0 ? '+' : ''}${es.parlayStats.roi}%)</div></div>
-              <div class="cmp-pill"><div class="k">💪 目前強項盤口</div><div class="v" style="color:#198241;">${preferTxt}</div></div>
-              <div class="cmp-pill"><div class="k">🚫 賠率上限 / 暫避聯賽</div><div class="v" style="color:#B85200;">≤ ${strat.maxOdds || 3.6} · ${avoidTxt}</div></div>
+              <div class="cmp-pill"><div class="k">⚡ 專家平均 CLV</div><div class="v" style="color:${es.clv && es.clv.avgClvPct >= 0 ? '#198241' : 'var(--outline)'};">${es.clv && es.clv.avgClvPct !== null ? (es.clv.avgClvPct >= 0 ? '+' : '') + es.clv.avgClvPct + '% (' + es.clv.beatClvPct + '%贏盤)' : '落注後自動追蹤'}</div></div>
+              <div class="cmp-pill"><div class="k">💪 強項盤口 / 避雷</div><div class="v" style="color:#198241;">${preferTxt} · ≤${strat.maxOdds || 3.6}倍</div></div>
             </div>
             <div class="chart-box tnum" style="margin-top:10px;">
               <div style="font-size:11px;font-weight:800;color:var(--sky-dark);margin-bottom:4px;">📈 專家資金曲線</div>
@@ -2234,6 +2239,13 @@
                 暫時未有模擬投注記錄 🐷<br/>按頂部 <b>🎯 今日重心推薦 · 一鍵出飛</b> 或去 <b>🤖 投注專家</b> 睇專家示範落注！
               </div>`}
           </div>`)}`;
+    }
+
+    function setExpertProfile(key) {
+      if (!EXP || !EXP.setRiskProfile) return;
+      const l = EXP.setRiskProfile(key);
+      render();
+      showToast(`🤖 專家已切換至「${l.strategy.modeLabel}」`);
     }
 
     async function settleExpertNow() {
@@ -2738,7 +2750,7 @@
       return `
         <div class="action-row" style="margin-top:10px;">
           <button class="btn ${COMPARE_VIEW === 'STEAM' ? 'btn-pink' : 'btn-soft'}" style="flex:1;" onclick="COMPARE_VIEW='STEAM';render()">⚡ 落飛雷達 (${radar.hotDrops.length + radar.driftAlarms.length + (radar.ahOuMoves || []).length})</button>
-          <button class="btn ${COMPARE_VIEW === 'MODELS' ? 'btn-sky' : 'btn-soft'}" style="flex:1;" onclick="COMPARE_VIEW='MODELS';render()">📊 六大模型對比</button>
+          <button class="btn ${COMPARE_VIEW === 'MODELS' ? 'btn-sky' : 'btn-soft'}" style="flex:1;" onclick="COMPARE_VIEW='MODELS';render()">📊 八大模型對比</button>
         </div>
 
         ${COMPARE_VIEW === 'STEAM' ? `
@@ -2766,8 +2778,8 @@
             <div class="match-list">${radar.driftAlarms.map((it) => renderSteamCard(it, true)).join('')}</div>` : ''}
         ` : `
           <div class="speech-card">
-            <div class="speech-title">📊 六大主流模型橫向對比 & 抽水異動</div>
-            <p class="speech-text" style="font-size:12px;color:var(--muted);">橫向對比 <b>Shin 市場還原</b>、<b>Dixon-Coles 泊松</b>、<b>Elo+xG</b>、<b>ML 校準</b>、<b>讓球大細 Skellam 逆推</b> 及 <b>資金動能貝氏</b>，精準捉出錯價與盤口背離。</p>
+            <div class="speech-title">📊 八大主流模型橫向對比 & 抽水異動</div>
+            <p class="speech-text" style="font-size:12px;color:var(--muted);">橫向對比 <b>Shin 市場</b>、<b>Dixon-Coles 泊松</b>、<b>Elo+xG</b>、<b>ML 校準</b>、<b>讓球大細 Skellam</b>、<b>資金動能貝氏</b>、<b>負二項肥尾進球</b> 及 <b>跨池 HHA+FHA</b>，捕捉深層錯價。</p>
           </div>
           <div class="match-list">
             ${list.map((m) => `
@@ -2787,6 +2799,8 @@
                   <div class="cmp-pill"><div class="k">🤖 ML 校準模型</div><div class="v">${m.models.ml.join(' / ')}%</div></div>
                   <div class="cmp-pill"><div class="k">⚡ 讓球大細 Skellam</div><div class="v">${(m.models.skellam || m.models.shin).join(' / ')}%</div></div>
                   <div class="cmp-pill"><div class="k">🔥 資金動能貝氏</div><div class="v">${(m.models.steam || m.models.shin).join(' / ')}%</div></div>
+                  <div class="cmp-pill"><div class="k">🎲 負二項肥尾進球</div><div class="v">${(m.models.negbin || m.models.dc).join(' / ')}%</div></div>
+                  <div class="cmp-pill"><div class="k">🧩 跨池 HHA+FHA</div><div class="v">${(m.models.crosspool || m.models.shin).join(' / ')}%</div></div>
                 </div>
                 <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:8px;" class="tnum">
                   <span>異動: <b>${m.steam}</b></span>
@@ -2995,7 +3009,7 @@
         </div>
 
         <div class="set-card" style="margin-top:10px;padding:12px;">
-          <div style="font-weight:900;font-size:13px;color:var(--outline);">📊 六大主流分析模型機率對比</div>
+          <div style="font-weight:900;font-size:13px;color:var(--outline);">📊 八大主流分析模型機率對比</div>
           <table class="tbl tnum">
             <thead><tr><th>模型</th><th>主勝</th><th>和局</th><th>客勝</th></tr></thead>
             <tbody>
@@ -3005,7 +3019,9 @@
               <tr><td>🤖 ML 校準模型</td><td>${m.models.ml[0]}%</td><td>${m.models.ml[1]}%</td><td>${m.models.ml[2]}%</td></tr>
               <tr><td>⚡ 讓球大細 Skellam</td><td>${(m.models.skellam || m.models.shin)[0]}%</td><td>${(m.models.skellam || m.models.shin)[1]}%</td><td>${(m.models.skellam || m.models.shin)[2]}%</td></tr>
               <tr><td>🔥 資金動能貝氏</td><td>${(m.models.steam || m.models.shin)[0]}%</td><td>${(m.models.steam || m.models.shin)[1]}%</td><td>${(m.models.steam || m.models.shin)[2]}%</td></tr>
-              <tr class="hl"><td>🏆 波神 6 模型融合</td><td>${m.models.ens[0]}%</td><td>${m.models.ens[1]}%</td><td>${m.models.ens[2]}%</td></tr>
+              <tr><td>🎲 負二項肥尾進球</td><td>${(m.models.negbin || m.models.dc)[0]}%</td><td>${(m.models.negbin || m.models.dc)[1]}%</td><td>${(m.models.negbin || m.models.dc)[2]}%</td></tr>
+              <tr><td>🧩 跨池 HHA+FHA</td><td>${(m.models.crosspool || m.models.shin)[0]}%</td><td>${(m.models.crosspool || m.models.shin)[1]}%</td><td>${(m.models.crosspool || m.models.shin)[2]}%</td></tr>
+              <tr class="hl"><td>🏆 波神 8 模型融合</td><td>${m.models.ens[0]}%</td><td>${m.models.ens[1]}%</td><td>${m.models.ens[2]}%</td></tr>
             </tbody>
           </table>
         </div>
