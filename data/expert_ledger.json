@@ -1,9 +1,9 @@
 {
   "version": "2.7",
   "name": "波神自主投注專家 AI (6大模型·單注/多串雙軌)",
-  "updatedAt": "2026-12-21T05:30:06+08:00",
+  "updatedAt": "2026-12-21T08:43:35+08:00",
   "initialBankroll": 10000.0,
-  "cash": 10044.8,
+  "cash": 10244.8,
   "strategy": {
     "minEv": 2.5,
     "minProb": 40.0,
@@ -29,8 +29,14 @@
     },
     "modeLabel": "穩健平衡模式"
   },
-  "summaryText": "累計已結算 3 注，勝率 66.7%，總盈虧 +HK$244.8（ROI +45.3%）。單注 2注 (ROI +81.4%)｜多串 1注 (ROI -16.0%)。目前處於【穩健平衡模式】。",
+  "summaryText": "累計已結算 4 注，勝率 66.7%，總盈虧 +HK$244.8（ROI +33.1%）。單注 3注 (ROI +51.3%)｜多串 1注 (ROI -16.0%)。目前處於【穩健平衡模式】。",
   "lessons": [
+    {
+      "at": "2026-12-21 08:43",
+      "type": "WIN",
+      "title": "📈 順風復盤 · 結算 1 注 (+$0)",
+      "detail": "本次自動結算 1 注（中 0 注，盈虧 +HK$0.0）。單注及多串均在預期波動內，維持紀律。"
+    },
     {
       "at": "2026-12-20 06:31",
       "type": "WIN",
@@ -66,15 +72,15 @@
       "vig": 5.3,
       "stake": 200,
       "reason": "【單注重心·6模型 5/6】勝率 55.6% · EV +2.91% · 抽水 5.3%",
-      "status": "PENDING",
-      "resultCode": null,
-      "resultLabel": "待開賽 / 進行中",
-      "scoreStr": null,
-      "payout": 0.0,
+      "status": "SETTLED",
+      "resultCode": "PUSH",
+      "resultLabel": "走盤",
+      "scoreStr": "2-2",
+      "payout": 200.0,
       "profit": 0.0,
-      "settledBy": null,
-      "settledAt": null,
-      "reflection": null
+      "settledBy": "雲端完場賽果自動結算",
+      "settledAt": "12-21 08:43",
+      "reflection": "讓球盤走盤保本，無損本金。"
     },
     {
       "betId": "EXP_1797694615_S",
