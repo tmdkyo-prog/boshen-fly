@@ -1,7 +1,7 @@
 {
   "version": "3.0",
   "name": "波神自主投注專家 AI (8大模型·單注/多串·CLV防重疊)",
-  "updatedAt": "2026-12-23T07:32:17+08:00",
+  "updatedAt": "2026-12-23T11:38:49+08:00",
   "initialBankroll": 10000.0,
   "cash": 10244.8,
   "strategy": {
