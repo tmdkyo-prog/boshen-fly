@@ -215,15 +215,18 @@ def main():
     ts = now_hkt.strftime("%Y-%m-%dT%H:%M:%S+08:00")
     print(f"[{ts}] Fetching live HKJC odds...")
 
-    # Load previous snapshot so web scraper cards show up/down odds arrows
+    # Load previous snapshot so web scraper cards show up/down odds arrows & we can capture finished live scores
     prev_pools_by_id = {}
+    prev_matches_by_id = {}
     snap_path = DATA_DIR / "scraper_snapshot.json"
     if snap_path.exists():
         try:
             old = json.loads(snap_path.read_text(encoding="utf-8"))
             for om in old.get("matches") or []:
-                if om.get("id") and om.get("pools"):
-                    prev_pools_by_id[om["id"]] = om["pools"]
+                if om.get("id"):
+                    prev_matches_by_id[om["id"]] = om
+                    if om.get("pools"):
+                        prev_pools_by_id[om["id"]] = om["pools"]
         except Exception:
             pass
 
@@ -322,8 +325,8 @@ def main():
         "matches": matches,
     }, ensure_ascii=False), encoding="utf-8")
 
-    # 4. Refresh cloud recent completed results (last 48h) for reliable auto-settlement & 4-model backtesting
-    results_count = update_recent_results(now_hkt, ts)
+    # 4. Refresh cloud recent completed results (last 48h) + capture finished HKJC live scores (all leagues!)
+    results_count = update_recent_results(now_hkt, ts, prev_matches_by_id, by_id)
 
     (DATA_DIR / "meta.json").write_text(json.dumps({
         "updated_at_hkt": ts,
@@ -349,7 +352,7 @@ RESULT_LEAGUES = [
 ]
 
 
-def update_recent_results(now_hkt, ts):
+def update_recent_results(now_hkt, ts, prev_matches_by_id=None, cur_by_id=None):
     res_path = DATA_DIR / "recent_results.json"
     by_key = {}
     cutoff_date = (now_hkt - timedelta(days=3)).strftime("%Y%m%d")
@@ -361,6 +364,36 @@ def update_recent_results(now_hkt, ts):
                     by_key[item["key"]] = item
         except Exception:
             pass
+
+    # Capture any HKJC live match (SECONDHALF/FULLTIME/COMPLETED) that just finished and dropped off active list
+    if prev_matches_by_id and cur_by_id is not None:
+        today_ymd = now_hkt.strftime("%Y%m%d")
+        for mid, om in prev_matches_by_id.items():
+            if mid in cur_by_id:
+                continue
+            st_up = str(om.get("status") or "").upper()
+            rr = om.get("runningResult") or {}
+            if rr.get("homeScore") is None or rr.get("awayScore") is None:
+                continue
+            if any(k in st_up for k in ("SECONDHALF", "FULLTIME", "COMPLETED", "DEFINED", "EXTRA", "PENALTY")):
+                fid = om.get("frontEndId") or mid
+                h_en = (om.get("homeTeam") or {}).get("name_en") or (om.get("homeTeam") or {}).get("name_ch") or ""
+                a_en = (om.get("awayTeam") or {}).get("name_en") or (om.get("awayTeam") or {}).get("name_ch") or ""
+                key = f"hkjc|{fid}"
+                by_key[key] = {
+                    "key": key,
+                    "frontEndId": fid,
+                    "slug": "hkjc",
+                    "ymd": today_ymd,
+                    "home": h_en,
+                    "away": a_en,
+                    "hg": int(rr["homeScore"]),
+                    "ag": int(rr["awayScore"]),
+                    "htH": None,
+                    "htA": None,
+                    "hc": rr.get("homeCorner"),
+                    "ac": rr.get("awayCorner"),
+                }
 
     dates = [
         (now_hkt - timedelta(days=1)).strftime("%Y%m%d"),

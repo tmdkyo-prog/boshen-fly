@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>波神帶你飛 · 馬會足球AI 桌面戰情儀錶盤 v3.5</title>
+  <title>波神帶你飛 · 馬會足球AI 桌面戰情儀錶盤 v3.6</title>
   <style>
     :root {
       /* v2.0 LuLu Piggy Football "UNITE THE TEAM" Stadium Comic Palette */
@@ -676,7 +676,7 @@
       <button class="ico-btn" id="btnSideTheme" onclick="toggleThemeMode()">🌙 夜間</button>
       <button class="ico-btn" id="btnSideNotify" onclick="toggleDesktopNotify()">🔔 提醒</button>
     </div>
-    <button class="btn btn-pink btn-xs" style="margin-top:8px;width:100%;padding:8px;" onclick="scrapeHkjcLiveNow(true)">📡 立即直連抓賠 (R)</button>
+    <button class="btn btn-pink btn-xs" style="margin-top:8px;width:100%;padding:8px;flex:0 0 auto;" onclick="scrapeHkjcLiveNow(true)">📡 立即直連抓賠 (R)</button>
 
     <div class="side-mini-box tnum" id="sideMiniBox">
       <div style="font-weight:900;color:var(--outline);margin-bottom:5px;">📊 實時戰情摘要</div>
@@ -701,7 +701,7 @@
       <div style="flex:1; min-width:0;">
         <div class="hero-title-row">
           <h1 class="hero-title">波神帶你飛</h1>
-          <span class="pill-tag">🖥️ v3.5 戰情儀錶盤</span>
+          <span class="pill-tag">🖥️ v3.6 專業帳本版</span>
         </div>
         <div class="status-pill" id="syncStatusPill">
           <span class="dot-live"></span>
@@ -877,13 +877,28 @@
     </div>
   </div>
 
+  <!-- Manual Bet / External Ticket Logger Modal -->
+  <div id="manualBetModal" class="modal-bg" onclick="if(event.target===this) closeManualBetModal()">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div>
+          <div style="font-size:11px;color:var(--sky-dark);font-weight:900;">➕ 手動記帳 · 補錄真實馬會飛或自訂模擬注單</div>
+          <div style="font-size:16px;font-weight:900;margin-top:2px;color:var(--outline);">📝 新增帳本注單</div>
+        </div>
+        <button class="btn btn-soft btn-xs" onclick="closeManualBetModal()">關閉 ✕</button>
+      </div>
+      <div id="manualBetBody"></div>
+    </div>
+  </div>
+
   <input type="file" id="browserFileInput" accept=".csv,text/csv" style="display:none;" />
   <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none;" />
-  <script src="engine.js?v=3.0"></script>
-  <script src="sim_bet.js?v=3.0"></script>
-  <script src="share_card.js?v=3.0"></script>
-  <script src="hkjc_scraper.js?v=3.0"></script>
-  <script src="expert_agent.js?v=3.0"></script>
+  <script src="engine.js?v=3.6"></script>
+  <script src="sim_bet.js?v=3.6"></script>
+  <script src="share_card.js?v=3.6"></script>
+  <script src="hkjc_scraper.js?v=3.6"></script>
+  <script src="expert_agent.js?v=3.6"></script>
   <script>
     const E = window.HKJCEngine;
     const S = window.HKJCSimBet;
@@ -940,7 +955,10 @@
 
     // Sim Tab View Mode
     let SIM_VIEW = 'BETS'; // BETS | EXPERT | ANALYTICS
-    let SIM_FILTER = 'ALL'; // ALL | PENDING | SETTLED
+    let SIM_FILTER = 'ALL'; // ALL | PENDING | WIN | LOSS | PUSH
+    let SIM_MKT_FILTER = 'ALL'; // ALL | HAD | HDC | HIL | PARLAY
+    let SIM_SEARCH = '';
+    let SIM_LAYOUT = window.innerWidth >= 820 ? 'TABLE' : 'CARD'; // TABLE | CARD
     let EXP_FILTER = 'ALL'; // ALL | PENDING | SETTLED
 
     const APPS_SCRIPT_CODE = `function doGet(e) {
@@ -1276,7 +1294,7 @@
     document.addEventListener('keydown', (e) => {
       if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
       if (e.key === 'Escape') {
-        closeScraperChartModal(); closeSharePreview(); closeFocusModal(); closeParlayModal(); closeBetModal(); closeModal();
+        closeScraperChartModal(); closeSharePreview(); closeFocusModal(); closeParlayModal(); closeBetModal(); closeManualBetModal(); closeModal();
       } else if (e.key === 'r' || e.key === 'R') {
         scrapeHkjcLiveNow(true);
       } else if (e.key === 'd' || e.key === 'D') {
@@ -2139,13 +2157,147 @@
         <div class="match-list" id="allMatchList">${list.length ? list.map(renderMatchCard).join('') : '<div class="speech-card" style="text-align:center;color:var(--muted);">搵唔到符合條件嘅賽事 🐷</div>'}</div>`;
     }
 
-    /* ================= SIMULATED BETTING & v2.0 ANALYTICS / CLV TAB ================= */
+    function renderDailyPnlBarSvg(days) {
+      const W = 340, H = 126, padL = 12, padR = 12, padT = 18, padB = 22;
+      if (!days || !days.length) {
+        return '<div style="text-align:center;font-size:11.5px;color:var(--muted);padding:24px 8px;">完成首筆結算後自動繪製每日盈虧柱狀圖（綠賺／紅蝕）📊</div>';
+      }
+      const maxAbs = Math.max(50, ...days.map((d) => Math.abs(d.profit || 0)));
+      const midY = padT + (H - padT - padB) / 2;
+      const halfH = (H - padT - padB) / 2 - 4;
+      const slotW = (W - padL - padR) / Math.max(1, days.length);
+      const barW = Math.max(8, Math.min(28, slotW * 0.62));
+      const bars = days.map((d, i) => {
+        const cx = padL + i * slotW + slotW / 2;
+        const h = Math.max(3, (Math.abs(d.profit) / maxAbs) * halfH);
+        const pos = d.profit >= 0;
+        const y = pos ? (midY - h) : midY;
+        const col = pos ? '#10B981' : '#F43F5E';
+        return `
+          <rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${col}" />
+          <text x="${cx.toFixed(1)}" y="${(pos ? y - 3 : y + h + 9).toFixed(1)}" text-anchor="middle" font-size="8.5" font-weight="800" fill="${col}">${pos ? '+' : ''}${Math.round(d.profit)}</text>
+          <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#755C56">${d.date}</text>`;
+      }).join('');
+      return `
+        <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+          <line x1="${padL}" y1="${midY.toFixed(1)}" x2="${W - padR}" y2="${midY.toFixed(1)}" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="3,3" />
+          ${bars}
+        </svg>`;
+    }
+
+    function openManualBetModal() {
+      const st = S.loadState();
+      document.getElementById('manualBetBody').innerHTML = `
+        <div style="display:flex;justify-content:space-between;background:var(--sun-soft);border-radius:14px;padding:8px 12px;font-size:12px;margin-bottom:8px;" class="tnum">
+          <span>可用模擬本金</span><b>HK$${st.cash.toLocaleString()}</b>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div><label class="field-label">主隊名稱</label><input id="mbHome" class="search-input" placeholder="例如 阿仙奴" /></div>
+          <div><label class="field-label">客隊名稱</label><input id="mbAway" class="search-input" placeholder="例如 利物浦" /></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div><label class="field-label">聯賽（選填）</label><input id="mbTour" class="search-input" placeholder="例如 英格蘭超級聯賽" /></div>
+          <div><label class="field-label">馬會編號（選填）</label><input id="mbFid" class="search-input" placeholder="例如 FB1100" /></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+          <div>
+            <label class="field-label">盤口類型</label>
+            <select id="mbMkt" class="search-input">
+              <option value="HAD">主客和 HAD</option>
+              <option value="HDC">讓球盤 HDC</option>
+              <option value="HIL">入球大細 HIL</option>
+              <option value="FHA">半場 FHA</option>
+              <option value="CHL">角球 CHL</option>
+              <option value="HHA">讓球主客和 HHA</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">方向</label>
+            <select id="mbSide" class="search-input">
+              <option value="H">主 (H)</option>
+              <option value="D">和 (D)</option>
+              <option value="A">客 (A)</option>
+              <option value="OVER">大 (OVER)</option>
+              <option value="UNDER">細 (UNDER)</option>
+            </select>
+          </div>
+          <div><label class="field-label">球盤線（如 -0.5 / 2.5）</label><input id="mbLine" class="search-input tnum" type="number" step="0.25" value="0" /></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div><label class="field-label">賠率</label><input id="mbOdds" class="search-input tnum" type="number" step="0.01" value="1.90" /></div>
+          <div><label class="field-label">投注金額 (HK$)</label><input id="mbStake" class="search-input tnum" type="number" step="10" min="10" value="100" /></div>
+        </div>
+        <label class="field-label">備註 / 落飛心法（選填）</label>
+        <input id="mbNote" class="search-input" placeholder="例如：臨場見對手缺主力追入" />
+        <button class="btn btn-sky" style="width:100%;margin-top:12px;" onclick="submitManualBet()">✅ 儲存並記入帳本</button>`;
+      document.getElementById('manualBetModal').classList.add('open');
+    }
+
+    function closeManualBetModal() { document.getElementById('manualBetModal').classList.remove('open'); }
+
+    function submitManualBet() {
+      try {
+        const { bet } = S.placeManualBet({
+          home: document.getElementById('mbHome').value,
+          away: document.getElementById('mbAway').value,
+          tournament: document.getElementById('mbTour').value,
+          frontEndId: document.getElementById('mbFid').value,
+          marketType: document.getElementById('mbMkt').value,
+          side: document.getElementById('mbSide').value,
+          line: document.getElementById('mbLine').value,
+          odds: document.getElementById('mbOdds').value,
+          stake: document.getElementById('mbStake').value,
+          note: document.getElementById('mbNote').value,
+        });
+        closeManualBetModal();
+        updatePendingBadge();
+        render();
+        showToast(`📝 已記帳：${bet.home} vs ${bet.away} ${bet.sel} (HK$${bet.stake})`);
+      } catch (e) {
+        showToast('⚠️ ' + e.message);
+      }
+    }
+
+    function editBetNotePrompt(betId) {
+      const st = S.loadState();
+      const b = st.bets.find((x) => x.betId === betId);
+      if (!b) return;
+      const next = window.prompt('輸入／修改此注單備註（例如入場原因、復盤心得）：', b.note || '');
+      if (next === null) return;
+      S.updateBetNote(betId, next);
+      render();
+      showToast('📝 已更新注單備註');
+    }
+
+    function exportMyLedgerCsv() {
+      const csv = S.exportLedgerCsv();
+      const fname = `BoshenFly_Ledger_${new Date().toISOString().slice(0, 10)}.csv`;
+      saveCsvOut(fname, csv);
+    }
+
+    /* ================= SIMULATED BETTING & v3.6 PRO LEDGER / ANALYTICS TAB ================= */
     function renderSimTab() {
       const st = S.loadState();
       const an = S.getAnalytics(st);
       const sum = an.summary;
       const valMatches = MATCHES.filter((m) => m.isValue);
-      const shownBets = st.bets.filter((b) => SIM_FILTER === 'ALL' || b.status === SIM_FILTER);
+      const shownBets = st.bets.filter((b) => {
+        if (SIM_FILTER === 'PENDING' && b.status !== 'PENDING') return false;
+        if (SIM_FILTER === 'WIN' && !(b.status === 'SETTLED' && (b.resultCode === 'WIN' || b.resultCode === 'HALF_WIN'))) return false;
+        if (SIM_FILTER === 'LOSS' && !(b.status === 'SETTLED' && (b.resultCode === 'LOSS' || b.resultCode === 'HALF_LOSS'))) return false;
+        if (SIM_FILTER === 'PUSH' && !(b.status === 'SETTLED' && b.resultCode === 'PUSH')) return false;
+        if (SIM_MKT_FILTER !== 'ALL') {
+          const mk = b.betType === 'PARLAY' ? 'PARLAY' : (b.marketType || 'HAD');
+          if (mk !== SIM_MKT_FILTER) return false;
+        }
+        if (SIM_SEARCH) {
+          const hay = (b.betType === 'PARLAY'
+            ? `${b.formulaLabel} ${(b.legs || []).map((l) => `${l.frontEndId} ${l.home} ${l.away} ${l.sel}`).join(' ')}`
+            : `${b.frontEndId} ${b.tournament} ${b.home} ${b.away} ${b.sel} ${b.note || ''}`).toLowerCase();
+          if (!hay.includes(SIM_SEARCH.toLowerCase())) return false;
+        }
+        return true;
+      });
       const capPctUsed = Math.min(100, Math.round((an.todayStake / Math.max(1, an.dailyCapAmt)) * 100));
       const overCap = an.todayStake > an.dailyCapAmt;
 
@@ -2287,68 +2439,89 @@
         const clvColor = an.clv.avgClvPct === null ? 'var(--muted)' : (an.clv.avgClvPct >= 0 ? '#198241' : '#D43059');
         const bt = E.getBacktestStats();
         return `
-          <div class="set-card">
-            <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
-              <img src="lulu_keeper.png" alt="守門員" style="width:48px;height:48px;border-radius:50%;border:2px solid var(--outline);" />
-              <div>
-                <div class="set-title" style="margin:0;">📈 資金曲線 & CLV 專業復盤</div>
-                <div style="font-size:11px;color:var(--muted);">追蹤每注結算後資產走勢與跑贏馬會收盤水比例</div>
+          <div class="dash-bento" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));">
+            <div style="display:flex;flex-direction:column;gap:12px;">
+              <div class="set-card" style="margin-top:0;">
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
+                  <img src="lulu_keeper.png" alt="守門員" style="width:44px;height:44px;border-radius:50%;border:2px solid var(--outline);" />
+                  <div>
+                    <div class="set-title" style="margin:0;">📈 資金曲線 & 核心績效指標</div>
+                    <div style="font-size:11px;color:var(--muted);">追蹤每注結算後資產走勢、CLV、理論 EV 應賺 vs 實際盈虧</div>
+                  </div>
+                </div>
+                <div class="chart-box tnum">
+                  ${renderSvgLineChart(eqPts, { color: sum.netProfit >= 0 ? '#259449' : '#DF4268', fill: sum.netProfit >= 0 ? 'rgba(91,196,42,0.16)' : 'rgba(223,66,104,0.14)', prefix: '$', emptyMsg: '完成第 1 筆模擬結算後，波神即刻幫你畫出資金增長曲線 📈' })}
+                </div>
+                <div class="cmp-grid tnum">
+                  <div class="cmp-pill"><div class="k">⚡ 平均 CLV (跑贏收盤)</div><div class="v" style="color:${clvColor};">${an.clv.avgClvPct !== null ? (an.clv.avgClvPct >= 0 ? '+' : '') + an.clv.avgClvPct + '% (' + an.clv.beatRatePct + '%)' : '待追蹤'}</div></div>
+                  <div class="cmp-pill"><div class="k">📉 最大回撤 / 近況</div><div class="v">${an.maxDrawdownAmt > 0 ? '-$' + an.maxDrawdownAmt + ' (' + an.maxDrawdownPct + '%)' : '0%'} · ${an.streakLabel}</div></div>
+                  <div class="cmp-pill"><div class="k">🎯 平均賠率 / 每注均碼</div><div class="v">${an.avgOdds ? an.avgOdds + '倍' : '-'} · ${an.avgStake ? '$' + an.avgStake : '-'}</div></div>
+                  <div class="cmp-pill"><div class="k">🧮 理論 EV 應賺 vs 實際</div><div class="v" style="color:${sum.netProfit >= an.expectedProfit ? '#198241' : '#B85200'};">${an.expectedProfit >= 0 ? '+' : ''}$${an.expectedProfit} vs ${sum.netProfit >= 0 ? '+' : ''}$${sum.netProfit}</div></div>
+                </div>
+              </div>
+
+              <div class="set-card" style="margin-top:0;">
+                <div class="set-title">📊 按盤口類型勝率 & ROI 拆解</div>
+                ${an.byMarket.length ? `
+                  <table class="tbl tnum">
+                    <thead><tr><th>盤口</th><th>注數</th><th>勝率</th><th>盈虧</th><th>ROI</th></tr></thead>
+                    <tbody>
+                      ${an.byMarket.map((g) => `<tr><td><b>${g.key}</b></td><td>${g.count}</td><td>${g.winRate}%</td><td style="color:${g.profit >= 0 ? '#198241' : '#D43059'};font-weight:800;">${g.profit >= 0 ? '+' : ''}$${g.profit}</td><td>${g.roi >= 0 ? '+' : ''}${g.roi}%</td></tr>`).join('')}
+                    </tbody>
+                  </table>` : `<div style="font-size:12px;color:var(--muted);">已結算注單累積後會自動拆出主客和 / 讓球 / 大細 / 半場 / 角球 / 多串各自 ROI。</div>`}
+              </div>
+
+              <div class="set-card" style="margin-top:0;">
+                <div class="set-title">🏆 按聯賽戰績 & ROI 排行榜</div>
+                ${an.byLeague && an.byLeague.length ? `
+                  <table class="tbl tnum">
+                    <thead><tr><th>聯賽</th><th>注數</th><th>勝率</th><th>盈虧</th><th>ROI</th></tr></thead>
+                    <tbody>
+                      ${an.byLeague.map((g) => `<tr><td><b>${g.key}</b></td><td>${g.count}</td><td>${g.winRate}%</td><td style="color:${g.profit >= 0 ? '#198241' : '#D43059'};font-weight:800;">${g.profit >= 0 ? '+' : ''}$${g.profit}</td><td>${g.roi >= 0 ? '+' : ''}${g.roi}%</td></tr>`).join('')}
+                    </tbody>
+                  </table>` : `<div style="font-size:12px;color:var(--muted);">結算單場注單後會自動統計邊個聯賽你最擅長！</div>`}
               </div>
             </div>
-            <div class="chart-box tnum">
-              <div style="font-size:11px;font-weight:800;color:var(--sky-dark);margin-bottom:4px;">💰 模擬本金資金曲線（Equity Curve）</div>
-              ${renderSvgLineChart(eqPts, { color: sum.netProfit >= 0 ? '#259449' : '#DF4268', fill: sum.netProfit >= 0 ? 'rgba(91,196,42,0.16)' : 'rgba(223,66,104,0.14)', prefix: '$', emptyMsg: '完成第 1 筆模擬結算後，波神即刻幫你畫出資金增長曲線 📈' })}
+
+            <div style="display:flex;flex-direction:column;gap:12px;">
+              <div class="set-card" style="margin-top:0;">
+                <div class="set-title">📊 每日盈虧柱狀圖（近 14 個結算日）</div>
+                <div class="chart-box tnum">${renderDailyPnlBarSvg(an.dailyPnl)}</div>
+              </div>
+
+              <div class="set-card" style="margin-top:0;">
+                <div class="set-title">🛡️ 今日資金紀律守衛</div>
+                <div style="display:flex;justify-content:space-between;font-size:12px;" class="tnum">
+                  <span>今日已投注：<b>HK$${an.todayStake.toLocaleString()}</b></span>
+                  <span>每日上限 (${an.dailyCapPct}%)：<b>HK$${an.dailyCapAmt.toLocaleString()}</b></span>
+                </div>
+                <div class="cap-track"><div class="cap-fill ${overCap ? 'over' : ''}" style="width:${capPctUsed}%"></div></div>
+                ${overCap ? `<div class="risk-note"><img class="mini-sticker" src="lulu_referee.png" alt="黃牌" /><span>球證豬舉黃牌：今日注碼已超過每日紀律上限 ${an.dailyCapPct}%，建議停一停保本金！</span></div>` : `<div style="font-size:11px;color:var(--grass-dark);margin-top:5px;font-weight:700;">🧤 門將豬護航：今日注碼喺安全紀律範圍內 (${capPctUsed}%)！</div>`}
+              </div>
+
+              <div class="set-card" style="margin-top:0;">
+                <div class="set-title">🏅 按 AI 評級 (S/A/B/C) 勝率 & ROI</div>
+                ${an.byTier && an.byTier.length ? `
+                  <table class="tbl tnum">
+                    <thead><tr><th>評級</th><th>注數</th><th>勝率</th><th>盈虧</th><th>ROI</th></tr></thead>
+                    <tbody>
+                      ${an.byTier.map((g) => `<tr><td><b>${g.key}</b></td><td>${g.count}</td><td>${g.winRate}%</td><td style="color:${g.profit >= 0 ? '#198241' : '#D43059'};font-weight:800;">${g.profit >= 0 ? '+' : ''}$${g.profit}</td><td>${g.roi >= 0 ? '+' : ''}${g.roi}%</td></tr>`).join('')}
+                    </tbody>
+                  </table>` : `<div style="font-size:12px;color:var(--muted);">單場模擬注單結算後，會自動統計 S / A / B / C 級別各自命中率。</div>`}
+              </div>
+
+              <div class="set-card" style="margin-top:0;">
+                <div class="set-title">🧠 8大模型賽後自動回測榜 (Brier Score 越低越準)</div>
+                <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">待回測賽事：<b>${bt.pendingCount}</b> 場 · 滿 12 場完場自動微調 8 模型權重。</div>
+                <table class="tbl tnum">
+                  <thead><tr><th>模型</th><th>場數</th><th>命中率</th><th>Brier</th></tr></thead>
+                  <tbody>
+                    ${[['shin', '⚖️ Shin 市場還原'], ['dc', '🎯 Dixon-Coles'], ['elo', '📈 Elo+xG'], ['ml', '🤖 ML 校準'], ['skellam', '⚡ 讓球大細Skellam'], ['steam', '🔥 資金動能貝氏'], ['negbin', '🎲 負二項肥尾進球'], ['crosspool', '🧩 跨池HHA+FHA'], ['ens', '🏆 波神8模型融合']].map(([k, lbl]) => `
+                      <tr class="${k === 'ens' ? 'hl' : ''}"><td>${lbl}</td><td>${(bt[k] && bt[k].n) || 0}</td><td>${bt[k] && bt[k].acc !== null ? bt[k].acc + '%' : '-'}</td><td>${bt[k] && bt[k].brier !== null ? bt[k].brier : '-'}</td></tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <div class="cmp-grid tnum">
-              <div class="cmp-pill"><div class="k">⚡ 平均 CLV (收盤價值)</div><div class="v" style="color:${clvColor};">${an.clv.avgClvPct !== null ? (an.clv.avgClvPct >= 0 ? '+' : '') + an.clv.avgClvPct + '%' : '待追蹤'}</div></div>
-              <div class="cmp-pill"><div class="k">🏆 跑贏收盤賠率比例</div><div class="v">${an.clv.beatRatePct !== null ? an.clv.beatRatePct + '% (' + an.clv.trackedCount + '注)' : '落注後自動記錄'}</div></div>
-              <div class="cmp-pill"><div class="k">📉 最大回撤 (Drawdown)</div><div class="v" style="color:${an.maxDrawdownPct >= 15 ? '#D43059' : 'var(--outline)'};">${an.maxDrawdownAmt > 0 ? '-$' + an.maxDrawdownAmt + ' (' + an.maxDrawdownPct + '%)' : '0%'}</div></div>
-              <div class="cmp-pill"><div class="k">🔥 目前連勝 / 連負</div><div class="v">${an.streakLabel || '暫無'}</div></div>
-            </div>
-          </div>
-
-          <div class="set-card">
-            <div class="set-title">🛡️ 今日資金紀律守衛</div>
-            <div style="display:flex;justify-content:space-between;font-size:12px;" class="tnum">
-              <span>今日已投注：<b>HK$${an.todayStake.toLocaleString()}</b></span>
-              <span>每日紀律上限 (${an.dailyCapPct}%)：<b>HK$${an.dailyCapAmt.toLocaleString()}</b></span>
-            </div>
-            <div class="cap-track"><div class="cap-fill ${overCap ? 'over' : ''}" style="width:${capPctUsed}%"></div></div>
-            ${overCap ? `<div class="risk-note"><img class="mini-sticker" src="lulu_referee.png" alt="黃牌" /><span>球證豬舉黃牌：今日注碼已超過每日紀律上限 ${an.dailyCapPct}%，建議停一停保本金！</span></div>` : `<div style="font-size:11px;color:var(--grass-dark);margin-top:5px;font-weight:700;">🧤 門將豬護航：今日注碼喺安全紀律範圍內 (${capPctUsed}%)！</div>`}
-          </div>
-
-          <div class="set-card">
-            <div class="set-title">📊 按盤口類型勝率 & ROI 拆解</div>
-            ${an.byMarket.length ? `
-              <table class="tbl tnum">
-                <thead><tr><th>盤口</th><th>注數</th><th>勝率</th><th>盈虧</th><th>ROI</th></tr></thead>
-                <tbody>
-                  ${an.byMarket.map((g) => `<tr><td><b>${g.key}</b></td><td>${g.count}</td><td>${g.winRate}%</td><td style="color:${g.profit >= 0 ? '#198241' : '#D43059'};font-weight:800;">${g.profit >= 0 ? '+' : ''}$${g.profit}</td><td>${g.roi >= 0 ? '+' : ''}${g.roi}%</td></tr>`).join('')}
-                </tbody>
-              </table>` : `<div style="font-size:12px;color:var(--muted);">已結算注單累積後會自動拆出主客和 / 讓球 / 大細 / 半場 / 角球 / 讓球主客和 / 多串各自 ROI。</div>`}
-          </div>
-
-          <div class="set-card">
-            <div class="set-title">🏅 按 AI 評級 (S/A/B/C) 勝率 & ROI 拆解</div>
-            ${an.byTier && an.byTier.length ? `
-              <table class="tbl tnum">
-                <thead><tr><th>評級</th><th>注數</th><th>勝率</th><th>盈虧</th><th>ROI</th></tr></thead>
-                <tbody>
-                  ${an.byTier.map((g) => `<tr><td><b>${g.key}</b></td><td>${g.count}</td><td>${g.winRate}%</td><td style="color:${g.profit >= 0 ? '#198241' : '#D43059'};font-weight:800;">${g.profit >= 0 ? '+' : ''}$${g.profit}</td><td>${g.roi >= 0 ? '+' : ''}${g.roi}%</td></tr>`).join('')}
-                </tbody>
-              </table>` : `<div style="font-size:12px;color:var(--muted);">單場模擬注單結算後，會自動統計 S / A / B / C 級別各自命中率同回報。</div>`}
-          </div>
-
-          <div class="set-card">
-            <div class="set-title">🧠 8大模型賽後自動回測榜 (Brier Score 越低越準)</div>
-            <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">已記錄待回測賽事：<b>${bt.pendingCount}</b> 場 · 滿 12 場完場賽果後自動微調 8 模型權重。</div>
-            <table class="tbl tnum">
-              <thead><tr><th>模型</th><th>回測場數</th><th>命中率</th><th>Brier Score</th></tr></thead>
-              <tbody>
-                ${[['shin', '⚖️ Shin 市場還原'], ['dc', '🎯 Dixon-Coles'], ['elo', '📈 Elo+xG'], ['ml', '🤖 ML 校準'], ['skellam', '⚡ 讓球大細Skellam'], ['steam', '🔥 資金動能貝氏'], ['negbin', '🎲 負二項肥尾進球'], ['crosspool', '🧩 跨池HHA+FHA'], ['ens', '🏆 波神8模型融合']].map(([k, lbl]) => `
-                  <tr class="${k === 'ens' ? 'hl' : ''}"><td>${lbl}</td><td>${(bt[k] && bt[k].n) || 0}</td><td>${bt[k] && bt[k].acc !== null ? bt[k].acc + '%' : '-'}</td><td>${bt[k] && bt[k].brier !== null ? bt[k].brier : '-'}</td></tr>`).join('')}
-              </tbody>
-            </table>
           </div>`;
       };
 
@@ -2543,17 +2716,52 @@
 
         ${SIM_VIEW === 'EXPERT' ? expertSection() : (SIM_VIEW === 'ANALYTICS' ? analyticsSection() : `
           <div class="set-card">
-            <div class="set-title">🎀 馬會模擬投注 & 多串過關（自動結算）</div>
-            <p class="set-desc">主客和/大細/半場/角球起步 <b>HK$10</b>、<b>讓球盤（HDC）總額起步 HK$200</b>，支援 <b>2~8 關多串過關</b>及 CSV/ESPN 自動結算（含角球 & 讓球半贏半輸）。</p>
-            <div class="action-row" style="margin-top:4px;">
-              <button class="btn btn-pink" style="flex:1;" onclick="openFocusModal()">🎯 今日重心一鍵出飛</button>
-              <button class="btn btn-grass" style="flex:1;" id="btnAutoSettle" onclick="runAutoSettleNow()">⚖️ 自動拉賽果結算</button>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <div class="set-title" style="margin:0;">📒 我的模擬交易帳本（支持單場 / 多串 / 手動記帳）</div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                <button class="btn btn-pink btn-xs" onclick="openFocusModal()">🎯 重心出飛</button>
+                <button class="btn btn-sky btn-xs" onclick="openManualBetModal()">➕ 手動記帳</button>
+                <button class="btn btn-grass btn-xs" id="btnAutoSettle" onclick="runAutoSettleNow()">⚖️ 自動拉賽果</button>
+                <button class="btn btn-sun btn-xs" onclick="autoFollowRecommended()">⚡ 跟注+EV(${valMatches.length})</button>
+                <button class="btn btn-blush btn-xs" onclick="openParlayModal()">🐷 過關籃(${PARLAY_BASKET.length})</button>
+                <button class="btn btn-soft btn-xs" onclick="exportMyLedgerCsv()">📥 匯出CSV</button>
+              </div>
             </div>
-            <div class="action-row" style="margin-top:8px;">
-              <button class="btn btn-sun" style="flex:1;" onclick="autoFollowRecommended()">⚡ 單場跟注 +EV (${valMatches.length}場)</button>
-              <button class="btn btn-blush" style="flex:0 0 auto;" onclick="openParlayModal()">🐷 過關籃 (${PARLAY_BASKET.length})</button>
+
+            ${sum.settledCount > 0 ? `
+              <div style="margin:6px 0 10px;">
+                <div class="pbar" style="height:8px;">
+                  <div style="width:${(an.winCount / sum.settledCount * 100).toFixed(1)}%;background:#10B981;"></div>
+                  <div style="width:${(an.pushCount / sum.settledCount * 100).toFixed(1)}%;background:#38BDF8;"></div>
+                  <div style="width:${(an.lossCount / sum.settledCount * 100).toFixed(1)}%;background:#F43F5E;"></div>
+                </div>
+                <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:3px;font-weight:700;" class="tnum">
+                  <span style="color:#198241;">🎉 贏 ${an.winCount} 注</span>
+                  <span style="color:var(--sky-dark);">🤝 走盤 ${an.pushCount} 注</span>
+                  <span style="color:#D43059;">💨 輸 ${an.lossCount} 注</span>
+                  <span>近況：${an.streakLabel}</span>
+                </div>
+              </div>` : ''}
+
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;">
+              <input class="search-input" style="flex:1;min-width:180px;padding:7px 12px;font-size:12px;" type="text" value="${SIM_SEARCH.replace(/"/g, '&quot;')}" placeholder="🔍 搜尋隊名 / 聯賽 / 盤口 / 備註..." oninput="SIM_SEARCH=this.value.trim();render()" />
+              <div style="display:flex;gap:4px;">
+                <button class="chip ${SIM_LAYOUT === 'TABLE' ? 'active' : ''}" onclick="SIM_LAYOUT='TABLE';render()">📊 流水表</button>
+                <button class="chip ${SIM_LAYOUT === 'CARD' ? 'active' : ''}" onclick="SIM_LAYOUT='CARD';render()">🃏 卡片</button>
+              </div>
             </div>
-            <details style="margin-top:10px;font-size:12px;">
+
+            <div class="chips" style="margin-top:8px;">
+              <button class="chip ${SIM_FILTER === 'ALL' ? 'active' : ''}" onclick="SIM_FILTER='ALL';render()">全部 (${st.bets.length})</button>
+              <button class="chip ${SIM_FILTER === 'PENDING' ? 'active' : ''}" onclick="SIM_FILTER='PENDING';render()">⏳ 進行中 (${sum.pendingCount})</button>
+              <button class="chip ${SIM_FILTER === 'WIN' ? 'active' : ''}" onclick="SIM_FILTER='WIN';render()">🎉 已贏 (${an.winCount})</button>
+              <button class="chip ${SIM_FILTER === 'LOSS' ? 'active' : ''}" onclick="SIM_FILTER='LOSS';render()">💨 已輸 (${an.lossCount})</button>
+              <button class="chip ${SIM_FILTER === 'PUSH' ? 'active' : ''}" onclick="SIM_FILTER='PUSH';render()">🤝 走盤 (${an.pushCount})</button>
+              <span style="opacity:0.35;padding:4px 2px;">|</span>
+              ${[['ALL','全盤口'],['HAD','主客和'],['HDC','讓球'],['HIL','大細'],['PARLAY','多串']].map(([k,l]) => `<button class="chip ${SIM_MKT_FILTER === k ? 'active' : ''}" onclick="SIM_MKT_FILTER='${k}';render()">${l}</button>`).join('')}
+            </div>
+
+            <details style="margin-top:8px;font-size:12px;">
               <summary style="cursor:pointer;font-weight:800;color:var(--sky-dark);">⚙️ 自定模擬本金 / 重置帳戶</summary>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
                 ${[2000, 5000, 10000, 50000].map(v => `<button class="chip" onclick="document.getElementById('inpBankroll').value=${v}">$${v.toLocaleString()}</button>`).join('')}
@@ -2566,18 +2774,76 @@
             </details>
           </div>
 
-          <div class="chips" style="margin-top:12px;">
-            <button class="chip ${SIM_FILTER === 'ALL' ? 'active' : ''}" onclick="SIM_FILTER='ALL';render()">全部注單 (${st.bets.length})</button>
-            <button class="chip ${SIM_FILTER === 'PENDING' ? 'active' : ''}" onclick="SIM_FILTER='PENDING';render()">⏳ 進行中 (${sum.pendingCount})</button>
-            <button class="chip ${SIM_FILTER === 'SETTLED' ? 'active' : ''}" onclick="SIM_FILTER='SETTLED';render()">✅ 已結算 (${sum.settledCount})</button>
-          </div>
-
-          <div class="match-list">
-            ${shownBets.length ? shownBets.map(renderBetCard).join('') : `
-              <div class="speech-card" style="text-align:center;color:var(--muted);padding:24px 14px;">
-                暫時未有模擬投注記錄 🐷<br/>按頂部 <b>🎯 今日重心推薦 · 一鍵出飛</b> 或去 <b>🤖 投注專家</b> 睇專家示範落注！
-              </div>`}
-          </div>`)}`;
+          ${SIM_LAYOUT === 'TABLE' && shownBets.length ? `
+            <div class="dash-card" style="margin-top:12px;overflow-x:auto;">
+              <table class="pro-tbl tnum">
+                <thead>
+                  <tr><th>時間 / 編號</th><th>賽事 / 聯賽</th><th>投注盤口 & 賠率</th><th>狀態 / 賽果</th><th>注碼</th><th>派彩 / 淨盈虧</th><th>操作</th></tr>
+                </thead>
+                <tbody>
+                  ${shownBets.map((b) => {
+                    if (b.betType === 'PARLAY') {
+                      const legsTxt = (b.legs || []).map((l) => `${l.home}vs${l.away} (${l.sel}@${l.odds}${l.scoreStr ? ' · ' + l.scoreStr : ''})`).join('<br/>');
+                      return `
+                        <tr>
+                          <td style="white-space:nowrap;font-size:11px;color:var(--muted);"><b>${b.formulaLabel}</b><br/>${String(b.placedAt || '').slice(5)}</td>
+                          <td style="font-size:11.5px;">${legsTxt}</td>
+                          <td><span class="badge b-parlay">🎀 ${b.formulaLabel} (${b.totalLines}注)</span><div style="font-size:10.5px;color:var(--muted);margin-top:2px;">每注 $${b.unitStake}</div></td>
+                          <td>${resBadge(b.resultCode, b.resultLabel, b.status, b)}</td>
+                          <td><b>$${b.stake}</b></td>
+                          <td>${b.status === 'PENDING' ? `<span style="color:var(--muted);">預計 $${b.potentialPayout}</span>` : `<div>$${b.payout}</div><b style="color:${b.profit >= 0 ? '#198241' : '#D43059'};">${b.profit >= 0 ? '+' : ''}$${b.profit}</b>`}</td>
+                          <td style="white-space:nowrap;">
+                            <button class="btn btn-sun btn-xs" onclick="shareBetPoster('${b.betId}')">🖼️</button>
+                            ${b.status === 'PENDING' ? `<button class="btn btn-soft btn-xs" onclick="SIM_LAYOUT='CARD';render()" title="切到卡片逐關結算">結算</button><button class="btn btn-soft btn-xs" style="color:#D43059;" onclick="cancelBet('${b.betId}')">退</button>` : ''}
+                          </td>
+                        </tr>`;
+                    }
+                    return `
+                      <tr>
+                        <td style="white-space:nowrap;font-size:11px;color:var(--muted);"><b>${b.frontEndId}</b><br/>${String(b.placedAt || '').slice(5)}</td>
+                        <td>
+                          <div style="font-weight:900;color:var(--outline);">${b.home} <span style="color:var(--pink);">vs</span> ${b.away}</div>
+                          <div style="font-size:10.5px;color:var(--muted);">${b.tournament} · 開 ${String(b.kickoff || '').slice(5)}</div>
+                          ${b.note ? `<div style="font-size:10.5px;color:var(--sky-dark);font-weight:700;">📝 ${b.note}</div>` : ''}
+                        </td>
+                        <td>
+                          <b>${b.sel}</b> @ <b>${b.odds}</b>
+                          ${typeof b.clvPct === 'number' ? `<div style="font-size:10px;font-weight:800;color:${b.clvPct >= 0 ? '#198241' : '#D43059'};">CLV ${b.clvPct >= 0 ? '+' : ''}${b.clvPct}%</div>` : ''}
+                        </td>
+                        <td>
+                          ${resBadge(b.resultCode, b.resultLabel, b.status, b)}
+                          ${b.scoreStr ? `<div style="font-size:11px;font-weight:900;margin-top:2px;">賽果 ${b.scoreStr}</div>` : ''}
+                        </td>
+                        <td><b>$${b.stake}</b></td>
+                        <td>
+                          ${b.status === 'PENDING'
+                            ? `<span style="color:var(--muted);">預計 $${(b.stake * b.odds).toFixed(1)}</span>`
+                            : `<div>$${b.payout}</div><b style="font-size:13px;color:${b.profit >= 0 ? '#198241' : '#D43059'};">${b.profit >= 0 ? '+' : ''}$${b.profit}</b>`}
+                        </td>
+                        <td style="white-space:nowrap;">
+                          ${b.status === 'PENDING' ? `
+                            <div style="display:flex;align-items:center;gap:3px;flex-wrap:wrap;">
+                              <input id="hg_${b.betId}" class="score-inp tnum" style="width:36px;padding:3px;" type="number" min="0" max="20" placeholder="主" />:<input id="ag_${b.betId}" class="score-inp tnum" style="width:36px;padding:3px;" type="number" min="0" max="20" placeholder="客" />
+                              <button class="btn btn-grass btn-xs" onclick="manualSettle('${b.betId}')">結算</button>
+                              <a class="btn btn-soft btn-xs" style="text-decoration:none;" href="https://bet.hkjc.com/ch/football/results" target="_blank" rel="noopener" title="查馬會官方賽果">🔍</a>
+                              <button class="btn btn-soft btn-xs" style="color:#D43059;" onclick="cancelBet('${b.betId}')">退</button>
+                            </div>` : `
+                            <div style="display:flex;gap:4px;">
+                              <button class="btn btn-sun btn-xs" onclick="shareBetPoster('${b.betId}')">🖼️</button>
+                              <button class="btn btn-soft btn-xs" onclick="editBetNotePrompt('${b.betId}')">📝</button>
+                            </div>`}
+                        </td>
+                      </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>` : `
+            <div class="match-list">
+              ${shownBets.length ? shownBets.map(renderBetCard).join('') : `
+                <div class="speech-card" style="text-align:center;color:var(--muted);padding:24px 14px;">
+                  暫時未有符合篩選嘅模擬投注記錄 🐷<br/>按上方 <b>🎯 重心出飛</b>、<b>➕ 手動記帳</b> 或去 <b>🤖 投注專家</b> 睇專家示範！
+                </div>`}
+            </div>`}`)}`;
     }
 
     function setExpertProfile(key) {

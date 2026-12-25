@@ -265,12 +265,95 @@ window.HKJCSimBet = (function () {
       profit: 0,
       settledBy: null,
       settledAt: null,
+      note: '',
     };
 
     st.cash = +(st.cash - stake).toFixed(2);
     st.bets.unshift(bet);
     saveState(st);
     return { state: st, bet };
+  }
+
+  // Place a manual custom bet (for logging external real HKJC bets or custom tickets)
+  function placeManualBet(opts) {
+    const st = loadState();
+    const home = String(opts.home || '').trim();
+    const away = String(opts.away || '').trim();
+    const marketType = String(opts.marketType || 'HAD').toUpperCase();
+    const side = String(opts.side || 'H').toUpperCase();
+    const line = Number(opts.line || 0);
+    const odds = Number(opts.odds || 0);
+    const stake = Math.floor(Number(opts.stake || 0));
+    if (!home || !away) throw new Error('請輸入主隊及客隊名稱');
+    if (!isFinite(odds) || odds <= 1.01) throw new Error('請輸入有效賠率 (> 1.01)');
+    const minReq = minSingleStake(marketType);
+    if (!isFinite(stake) || stake < minReq) throw new Error(marketType === 'HDC' ? `讓球盤起步 HK$${HDC_MIN_TOTAL}` : '最低投注額 HK$10');
+    if (stake % 10 !== 0) throw new Error('投注額必須為 HK$10 的倍數');
+    if (stake > st.cash + 1e-6) throw new Error(`可用餘額不足（現有 HK$${st.cash.toFixed(0)}）`);
+
+    const mNames = { HAD: '主客和', HDC: '讓球盤', HIL: '入球大細', FHA: '半場', CHL: '角球', HHA: '讓球主客和', HLH: '主隊入球', HLA: '客隊入球' };
+    const sel = String(opts.sel || '').trim() || `${mNames[marketType] || marketType} ${side}${line ? ' ' + line : ''}`;
+    const bet = {
+      betId: 'MAN_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+      betType: 'SINGLE',
+      placedAt: nowTs(),
+      frontEndId: String(opts.frontEndId || 'MANUAL').trim() || 'MANUAL',
+      tournament: String(opts.tournament || '自訂實戰記帳').trim() || '自訂實戰記帳',
+      kickoff: String(opts.kickoff || nowTs()).trim(),
+      home, away, homeEn: home, awayEn: away,
+      market: mNames[marketType] || marketType,
+      marketType, side, line, sel,
+      odds: +odds.toFixed(2),
+      placedOdds: +odds.toFixed(2),
+      closingOdds: null, clvPct: null,
+      tier: 'M', ev: 0, kelly: 0,
+      stake,
+      status: 'PENDING',
+      resultCode: null,
+      resultLabel: '待結算',
+      scoreStr: null,
+      payout: 0, profit: 0,
+      settledBy: null, settledAt: null,
+      note: String(opts.note || '').trim(),
+    };
+    st.cash = +(st.cash - stake).toFixed(2);
+    st.bets.unshift(bet);
+    saveState(st);
+    return { state: st, bet };
+  }
+
+  function updateBetNote(betId, noteText) {
+    const st = loadState();
+    const b = st.bets.find((x) => x.betId === betId);
+    if (!b) return st;
+    b.note = String(noteText || '').trim();
+    saveState(st);
+    return st;
+  }
+
+  function exportLedgerCsv(state) {
+    const st = state || loadState();
+    const esc = (v) => {
+      const s = String(v == null ? '' : v);
+      return (s.includes(',') || s.includes('"') || s.includes('\n')) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const header = 'BetID,Type,PlacedAt,FrontEndID,Tournament,Match,Selection,Odds,Stake,Status,Score,Result,Payout,Profit,CLV_Pct,EV_Pct,Note';
+    const lines = [header];
+    for (const b of st.bets) {
+      const matchStr = b.betType === 'PARLAY'
+        ? (b.legs || []).map((l) => `${l.home}vs${l.away}`).join(' + ')
+        : `${b.home} vs ${b.away}`;
+      const selStr = b.betType === 'PARLAY'
+        ? `${b.formulaLabel} (${b.totalLines}注): ` + (b.legs || []).map((l) => `${l.sel}@${l.odds}`).join(' | ')
+        : b.sel;
+      lines.push([
+        b.betId, b.betType || 'SINGLE', b.placedAt || '', b.frontEndId || b.formulaCode || '',
+        b.tournament || '', matchStr, selStr, b.betType === 'PARLAY' ? '' : b.odds,
+        b.stake, b.status, b.scoreStr || '', b.resultLabel || '', b.payout || 0, b.profit || 0,
+        b.clvPct != null ? b.clvPct : '', b.ev != null ? b.ev : '', b.note || '',
+      ].map(esc).join(','));
+    }
+    return lines.join('\n');
   }
 
   // Place a Multi-Parlay (All-Up) HKJC bet
@@ -609,20 +692,24 @@ window.HKJCSimBet = (function () {
       }
     }
 
-    // Step 1.5: Cloud recent_results.json (fast zero-CORS settlement, includes half-time FHA!)
+    // Step 1.5: Cloud recent_results.json (fast zero-CORS settlement, includes HKJC frontEndId & half-time FHA!)
     if (Array.isArray(recentResults) && recentResults.length) {
-      const cloudItems = collectPendingMatchItems(st).filter(({ bet, leg }) => (leg || bet).marketType !== 'CHL');
+      const cloudItems = collectPendingMatchItems(st);
       for (const { bet, leg } of cloudItems) {
         if (bet.status !== 'PENDING') continue;
         const target = leg || bet;
         if (leg && leg.status !== 'PENDING') continue;
-        const hit = recentResults.find((ev) => teamMatch(ev.home, target.homeEn, target.home) && teamMatch(ev.away, target.awayEn, target.away));
+        const hit = recentResults.find((ev) =>
+          (ev.frontEndId && ev.frontEndId === target.frontEndId) ||
+          (teamMatch(ev.home, target.homeEn, target.home) && teamMatch(ev.away, target.awayEn, target.away))
+        );
         if (!hit) continue;
         const isFha = target.marketType === 'FHA';
-        const gH = isFha ? hit.htH : hit.hg;
-        const gA = isFha ? hit.htA : hit.ag;
+        const isChl = target.marketType === 'CHL';
+        const gH = isFha ? hit.htH : (isChl ? hit.hc : hit.hg);
+        const gA = isFha ? hit.htA : (isChl ? hit.ac : hit.ag);
         if (gH == null || gA == null || !isFinite(gH) || !isFinite(gA)) continue;
-        const suffix = isFha ? '半場' : '';
+        const suffix = isFha ? '半場' : (isChl ? '角球' : '');
         if (leg) {
           const res = evaluateLegResult(leg, gH, gA);
           leg.status = 'SETTLED'; leg.scoreStr = `${gH}-${gA}${suffix}`;
@@ -1141,9 +1228,13 @@ window.HKJCSimBet = (function () {
     }
     const streakLabel = streakCount > 0 ? (streakType === 'W' ? `🔥 ${streakCount} 連勝` : `🧊 ${streakCount} 連負`) : '暫無';
 
-    // Breakdown by Market Type & AI Tier
+    // Breakdown by Market Type, AI Tier, League & Daily P&L
     const byMarketMap = {};
     const byTierMap = {};
+    const byLeagueMap = {};
+    const dailyMap = {};
+    let oddsSum = 0, oddsCnt = 0, expectedProfit = 0;
+    let winCount = 0, pushCount = 0, lossCount = 0;
     const bump = (map, key, b) => {
       if (!map[key]) map[key] = { key, count: 0, wins: 0, pushes: 0, stake: 0, profit: 0 };
       const g = map[key];
@@ -1158,6 +1249,19 @@ window.HKJCSimBet = (function () {
       const mk = b.betType === 'PARLAY' ? 'PARLAY' : (b.marketType || 'HAD');
       bump(byMarketMap, mLabels[mk] || mk, b);
       if (b.betType !== 'PARLAY' && b.tier) bump(byTierMap, b.tier + '級', b);
+      if (b.betType !== 'PARLAY' && b.tournament) bump(byLeagueMap, b.tournament, b);
+
+      const dayKey = String(b.settledAt || b.placedAt || '').slice(0, 5) || '今日';
+      if (!dailyMap[dayKey]) dailyMap[dayKey] = { date: dayKey, profit: 0, count: 0 };
+      dailyMap[dayKey].profit = +(dailyMap[dayKey].profit + Number(b.profit || 0)).toFixed(1);
+      dailyMap[dayKey].count += 1;
+
+      if (b.resultCode === 'WIN' || b.resultCode === 'HALF_WIN') winCount++;
+      else if (b.resultCode === 'PUSH') pushCount++;
+      else lossCount++;
+
+      if (b.betType !== 'PARLAY' && b.odds > 1) { oddsSum += Number(b.odds); oddsCnt++; }
+      if (typeof b.ev === 'number' && isFinite(b.ev)) expectedProfit += Number(b.stake || 0) * (b.ev / 100);
     }
     const finalize = (map) => Object.values(map).map((g) => {
       const valid = g.count - g.pushes;
@@ -1168,6 +1272,10 @@ window.HKJCSimBet = (function () {
         roi: g.stake > 0 ? +((g.profit / g.stake) * 100).toFixed(1) : 0,
       };
     });
+    const byLeague = finalize(byLeagueMap).sort((a, b) => b.count - a.count || b.profit - a.profit).slice(0, 8);
+    const dailyPnl = Object.values(dailyMap).slice(-14);
+    const avgOdds = oddsCnt > 0 ? +(oddsSum / oddsCnt).toFixed(2) : null;
+    const avgStake = settledAsc.length > 0 ? +(settledAsc.reduce((s, b) => s + Number(b.stake || 0), 0) / settledAsc.length).toFixed(0) : null;
 
     // CLV stats across all tracked bets/legs
     const clvs = [];
@@ -1184,10 +1292,16 @@ window.HKJCSimBet = (function () {
     const risk = checkRiskAlerts([], 0, st);
     return {
       equityCurve,
+      dailyPnl,
       maxDrawdownAmt: +maxDdAmt.toFixed(1),
       maxDrawdownPct: +maxDdPct.toFixed(1),
       streakLabel,
+      avgOdds,
+      avgStake,
+      expectedProfit: +expectedProfit.toFixed(1),
+      winCount, pushCount, lossCount,
       byMarket: finalize(byMarketMap),
+      byLeague,
       byTier: finalize(byTierMap).sort((a, b) => a.key.localeCompare(b.key)),
       clv: { trackedCount: clvs.length, avgClvPct, beatRatePct },
       todayStake: risk.todayStake,
@@ -1238,7 +1352,7 @@ window.HKJCSimBet = (function () {
     HDC_MIN_TOTAL,
     loadState, saveState, suggestedStake, minSingleStake, minParlayUnitStake,
     getParlayFormulas, calcParlayPotentialPayout,
-    setCustomBankroll, placeBet, placeParlayBet, cancelPendingBet,
+    setCustomBankroll, placeBet, placeManualBet, placeParlayBet, cancelPendingBet, updateBetNote, exportLedgerCsv,
     evaluateLegResult, calculateHkjcPayout, settleBetManual, autoSettlePendingBets, getSummary,
     recommendDailyBestTickets, updateClvFromCsv, checkRiskAlerts, getAnalytics,
     exportBackupJson, importBackupJson,
