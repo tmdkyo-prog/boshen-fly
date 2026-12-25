@@ -1,11 +1,12 @@
 {
-  "name": "波神帶你飛 · 馬會足球AI 網頁版",
-  "short_name": "波神帶你飛",
-  "description": "香港賽馬會足球 4 大量化模型＋落飛雷達＋實時 8 玩法賠率＋今日重心推薦＋模擬投注",
+  "name": "波神帶你飛 · 馬會足球AI 桌面戰情儀錶盤",
+  "short_name": "波神戰情台",
+  "description": "香港賽馬會足球 8 大量化模型＋實時直連抓賠＋走地AI拆局＋落飛雷達＋24/7自主投注專家＋桌面常駐戰情儀錶盤",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#BCE7FF",
-  "theme_color": "#BCE7FF",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "background_color": "#0B1220",
+  "theme_color": "#0B1220",
   "icons": [
     {
       "src": "icons/icon-192.png",

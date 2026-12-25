@@ -126,7 +126,7 @@ window.BoshenShareCard = (function () {
     ctx.textBaseline = 'alphabetic';
     ctx.fillText('波神帶你飛', 174, 96);
 
-    drawPill(ctx, 372, 66, '⚡ v3.0 八模型版', '#FFC928', '#6D2A1C', '#6D2A1C');
+    drawPill(ctx, 372, 66, '⚡ v3.5 戰情儀錶盤', '#FFC928', '#6D2A1C', '#6D2A1C');
 
     ctx.fillStyle = '#755C56';
     ctx.font = `700 21px ${FONT}`;

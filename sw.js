@@ -1,4 +1,4 @@
-const CACHE_NAME = 'boshen-fly-v3.0';
+const CACHE_NAME = 'boshen-fly-v3.5';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

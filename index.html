@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>波神帶你飛 · 馬會足球AI v3.0</title>
+  <title>波神帶你飛 · 馬會足球AI 桌面戰情儀錶盤 v3.5</title>
   <style>
     :root {
       /* v2.0 LuLu Piggy Football "UNITE THE TEAM" Stadium Comic Palette */
@@ -492,14 +492,146 @@
     .scr-card.selected { border-color: var(--pink); background: #FFF4F8; }
     .scr-chk { width: 17px; height: 17px; accent-color: var(--pink); cursor: pointer; }
 
-    /* Responsive Desktop Wide Layout for Web PWA */
+    /* Responsive Desktop Wide Layout & Resident Command Center Dashboard (v3.5) */
+    .desk-sidebar { display: none; }
+    .ticker-bar {
+      margin-bottom: 10px;
+      background: linear-gradient(90deg, #1E293B 0%, #0F172A 100%);
+      color: #F8FAFC;
+      border: 1.8px solid var(--outline);
+      border-radius: 16px;
+      padding: 6px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      overflow: hidden;
+      font-size: 11.5px;
+      font-weight: 800;
+      box-shadow: 0 4px 12px rgba(15,23,42,0.14);
+    }
+    .ticker-tag {
+      background: #EF4444; color: #FFF; padding: 2px 8px; border-radius: 999px;
+      font-size: 10px; font-weight: 900; flex-shrink: 0; letter-spacing: 0.5px;
+      animation: blink 1.6s infinite;
+    }
+    .ticker-track-wrap { flex: 1; overflow: hidden; white-space: nowrap; mask-image: linear-gradient(90deg, transparent, #000 3%, #000 97%, transparent); }
+    .ticker-track { display: inline-block; padding-left: 100%; animation: tickerScroll 34s linear infinite; }
+    .ticker-bar:hover .ticker-track { animation-play-state: paused; }
+    @keyframes tickerScroll { 0% { transform: translateX(0); } 100% { transform: translateX(-100%); } }
+    .ticker-item { display: inline-flex; align-items: center; gap: 5px; margin-right: 26px; cursor: pointer; }
+    .ticker-item:hover { color: #38BDF8; }
+
+    /* Desktop Dashboard Grid & Dense Tables */
+    .dash-kpi-strip { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 10px; }
+    .dash-bento { display: grid; grid-template-columns: 1fr; gap: 12px; margin-top: 12px; }
+    .dash-card {
+      background: var(--card); border: 1.8px solid var(--border); border-radius: 22px;
+      padding: 14px 16px; box-shadow: var(--shadow); min-width: 0;
+    }
+    .dash-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .dash-card-title { font-size: 14px; font-weight: 900; color: var(--outline); display: flex; align-items: center; gap: 6px; }
+    .pro-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .pro-tbl th { text-align: left; font-size: 11px; color: var(--muted); font-weight: 800; padding: 6px 8px; border-bottom: 1.5px solid var(--border); white-space: nowrap; }
+    .pro-tbl td { padding: 8px 8px; border-bottom: 1px solid rgba(198,230,249,0.45); vertical-align: middle; }
+    .pro-tbl tr.pro-row { cursor: pointer; transition: background 0.12s ease; }
+    .pro-tbl tr.pro-row:hover { background: var(--sky-soft); }
+    .bar-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 11.5px; }
+    .bar-lbl { width: 105px; flex-shrink: 0; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bar-track { flex: 1; height: 10px; background: var(--sky-soft); border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #38BDF8, #2563EB); }
+    .bar-fill.ev { background: linear-gradient(90deg, #FB7185, #E11D48); }
+    .bar-fill.vig { background: linear-gradient(90deg, #34D399, #059669); }
+    .bar-val { width: 52px; text-align: right; font-weight: 900; flex-shrink: 0; }
+    .hdr-tools { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .ico-btn {
+      border: 1.6px solid var(--outline); background: #FFF; color: var(--outline);
+      border-radius: 12px; padding: 5px 9px; font-size: 12px; font-weight: 900; cursor: pointer;
+    }
+
+    /* Dark Mode (Night Match Resident Terminal Theme) */
+    body.dark {
+      --bg-top: #09101D; --bg-mid: #0D1628; --bg-bot: #0B1220;
+      --card: #131E33; --outline: #38BDF8; --border: #223454;
+      --text: #E2E8F0; --muted: #94A3B8;
+      --sky: #38BDF8; --sky-dark: #7DD3FC; --sky-soft: #172A46;
+      --grass: #34D399; --grass-dark: #6EE7B7; --grass-soft: #11302B;
+      --sun: #FBBF24; --sun-soft: #2B2414;
+      --pink: #FB7185; --pink-dark: #FDA4AF; --pink-soft: #311726;
+      --lav: #A78BFA; --lav-soft: #221B3A;
+      --shadow: 0 8px 24px rgba(0,0,0,0.35);
+      --comic-shadow: 0 4px 0 rgba(56,189,248,0.18);
+    }
+    body.dark .hero-header { background: linear-gradient(135deg, #131E33 0%, #172742 58%, #1C2538 100%); }
+    body.dark .focus-cta { background: linear-gradient(135deg, #162B47 0%, #26221B 52%, #311728 100%); }
+    body.dark .focus-verdict-box { background: linear-gradient(135deg, #172A46 0%, #2A2417 100%); }
+    body.dark .kpi-card.sky { background: linear-gradient(145deg, #131E33 35%, #162946 100%); border-color: #24426D; }
+    body.dark .kpi-card.sun { background: linear-gradient(145deg, #131E33 35%, #2B2518 100%); border-color: #54451F; }
+    body.dark .kpi-card.grass { background: linear-gradient(145deg, #131E33 35%, #122D28 100%); border-color: #1F5447; }
+    body.dark .kpi-card.pink { background: linear-gradient(145deg, #131E33 35%, #301928 100%); border-color: #5E2845; }
+    body.dark .speech-card, body.dark .set-card, body.dark .focus-sec, body.dark .sheet, body.dark .search-input, body.dark .chip, body.dark .btn-soft, body.dark .sel-opt, body.dark .ico-btn, body.dark .status-pill, body.dark .scr-odd-cell, body.dark .score-inp { background: #131E33; color: #E2E8F0; border-color: #263A5E; }
+    body.dark .ai-mini, body.dark .cmp-pill, body.dark .parlay-leg-row, body.dark .chart-box, body.dark .scr-pool-box { background: #0E1728; border-color: #223454; color: #E2E8F0; }
+    body.dark .conflict-strip, body.dark .risk-note { background: #2B2212; border-color: #7A5C1F; color: #FCD34D; }
+    body.dark .rule-note { background: #311726; border-color: #7A2948; color: #FDA4AF; }
+    body.dark .done-banner { background: linear-gradient(135deg, #11302B 0%, #242114 100%); border-color: #256F59; color: #6EE7B7; }
+    body.dark .bottom-nav { background: rgba(15,23,42,0.96); }
+    body.dark .pro-tbl td, body.dark .tbl th, body.dark .tbl td { border-color: #1F2F4C; }
+    body.dark .desk-sidebar { background: #0D1628; border-right-color: #223454; }
+    body.dark .side-btn { color: #94A3B8; }
+    body.dark .side-btn:hover { background: #16243D; color: #F8FAFC; }
+    body.dark .side-btn.active { background: #1B3358; color: #38BDF8; border-color: #38BDF8; }
+    body.dark .side-mini-box { background: #131E33; border-color: #223454; }
+
     @media (min-width: 820px) {
-      .container { max-width: 1080px; padding: 18px 24px 36px; }
+      .container { max-width: 1120px; padding: 18px 24px 36px; }
       .kpi-grid { grid-template-columns: repeat(4, 1fr); }
+      .dash-kpi-strip { grid-template-columns: repeat(3, 1fr); }
       .match-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 13px; }
       .bottom-nav { max-width: 620px; }
       .parlay-fab { max-width: 610px; }
-      .sheet { max-width: 680px; }
+      .sheet { max-width: 700px; }
+    }
+
+    @media (min-width: 1120px) {
+      body { padding-bottom: 32px; }
+      .desk-sidebar {
+        display: flex; flex-direction: column;
+        position: fixed; top: 0; left: 0; bottom: 0; width: 252px;
+        background: rgba(255, 253, 248, 0.96);
+        backdrop-filter: blur(12px);
+        border-right: 2px solid var(--border);
+        padding: 16px 14px; z-index: 50; overflow-y: auto;
+        box-shadow: 4px 0 22px rgba(37,137,232,0.08);
+      }
+      .side-brand { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; border-bottom: 1.5px solid var(--border); }
+      .side-clock-box {
+        margin-top: 10px; background: var(--sky-soft); border: 1.5px solid var(--border);
+        border-radius: 14px; padding: 8px 10px; text-align: center;
+      }
+      .side-clock { font-size: 18px; font-weight: 900; color: var(--outline); letter-spacing: 0.8px; }
+      .side-cd { font-size: 10.5px; color: var(--muted); font-weight: 800; margin-top: 2px; }
+      .side-nav { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+      .side-btn {
+        border: 1.5px solid transparent; background: transparent; border-radius: 14px;
+        padding: 9px 11px; cursor: pointer; display: flex; align-items: center; justify-content: space-between;
+        color: var(--muted); font-size: 13px; font-weight: 800; text-align: left; transition: all 0.12s ease;
+      }
+      .side-btn:hover { background: var(--sky-soft); color: var(--outline); }
+      .side-btn.active { background: var(--sky-soft); color: var(--sky-dark); border-color: var(--outline); font-weight: 900; }
+      .side-kbd { font-size: 10px; opacity: 0.6; border: 1px solid currentColor; border-radius: 5px; padding: 0 4px; }
+      .side-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 12px; }
+      .side-mini-box {
+        margin-top: auto; padding: 10px 11px; border-radius: 16px;
+        background: #FFF; border: 1.5px solid var(--border); font-size: 11.5px;
+      }
+      .container { margin-left: 252px; max-width: none; width: calc(100% - 252px); padding: 14px 24px 36px; }
+      .dash-kpi-strip { grid-template-columns: repeat(6, 1fr); }
+      .dash-bento { grid-template-columns: 1.55fr 1fr; align-items: start; }
+      .match-list { grid-template-columns: repeat(2, 1fr); }
+      .bottom-nav { display: none; }
+      .parlay-fab { left: 276px; right: 24px; bottom: 18px; max-width: 520px; }
+    }
+    @media (min-width: 1520px) {
+      .match-list { grid-template-columns: repeat(3, 1fr); }
     }
   </style>
   <meta name="theme-color" content="#BCE7FF" />
@@ -513,8 +645,55 @@
   <div id="confettiLayer" class="confetti-layer"></div>
   <div id="toastBanner" class="toast-banner"></div>
 
+  <!-- Desktop Resident Command Sidebar (>= 1120px) -->
+  <aside class="desk-sidebar" id="deskSidebar">
+    <div class="side-brand">
+      <div class="mascot-wrap" style="width:44px;height:44px;">
+        <img src="mascot.png" alt="波神" onerror="this.style.display='none';this.parentElement.textContent='🐷';" />
+      </div>
+      <div style="min-width:0;">
+        <div style="font-size:15px;font-weight:900;color:var(--outline);">波神帶你飛</div>
+        <div style="font-size:10.5px;font-weight:800;color:var(--muted);">⚡ v3.5 桌面戰情台</div>
+      </div>
+    </div>
+
+    <div class="side-clock-box tnum">
+      <div class="side-clock" id="deskClock">--:--:--</div>
+      <div class="side-cd" id="deskCountdown">HKT 實時監控中</div>
+    </div>
+
+    <nav class="side-nav">
+      <button class="side-btn" data-dtab="dash" onclick="switchTab('dash')"><span>🖥️ 戰情儀錶盤</span><span class="side-kbd">1</span></button>
+      <button class="side-btn" data-dtab="picks" onclick="switchTab('picks')"><span>⭐ 精選價值盤</span><span class="side-kbd">2</span></button>
+      <button class="side-btn" data-dtab="all" onclick="switchTab('all')"><span>⚽ 全部賽事/抓賠</span><span class="side-kbd">3</span></button>
+      <button class="side-btn" data-dtab="expert" onclick="openExpertTab()"><span>🤖 自主投注專家</span><span class="side-kbd">4</span></button>
+      <button class="side-btn" data-dtab="sim" onclick="SIM_VIEW='BETS';switchTab('sim')"><span>🐷 模擬帳本/復盤</span><span class="side-kbd">5</span></button>
+      <button class="side-btn" data-dtab="compare" onclick="switchTab('compare')"><span>📊 落飛 & 8模型</span><span class="side-kbd">6</span></button>
+      <button class="side-btn" data-dtab="settings" onclick="switchTab('settings')"><span>⚙️ 系統設定</span><span class="side-kbd">7</span></button>
+    </nav>
+
+    <div class="side-tools">
+      <button class="ico-btn" id="btnSideTheme" onclick="toggleThemeMode()">🌙 夜間</button>
+      <button class="ico-btn" id="btnSideNotify" onclick="toggleDesktopNotify()">🔔 提醒</button>
+    </div>
+    <button class="btn btn-pink btn-xs" style="margin-top:8px;width:100%;padding:8px;" onclick="scrapeHkjcLiveNow(true)">📡 立即直連抓賠 (R)</button>
+
+    <div class="side-mini-box tnum" id="sideMiniBox">
+      <div style="font-weight:900;color:var(--outline);margin-bottom:5px;">📊 實時戰情摘要</div>
+      <div style="color:var(--muted);">載入中...</div>
+    </div>
+  </aside>
+
   <div class="container">
-    <!-- v2.0 Boshen Fly Stadium Comic Hero Header -->
+    <!-- Live Real-Time Market Ticker Tape -->
+    <div class="ticker-bar tnum" id="liveTickerBar">
+      <span class="ticker-tag">LIVE</span>
+      <div class="ticker-track-wrap">
+        <div class="ticker-track" id="liveTickerTrack">📡 正在直連馬會抓取最新 8 大玩法賠率與即場走地行情...</div>
+      </div>
+    </div>
+
+    <!-- v3.5 Boshen Fly Command Header -->
     <header class="hero-header" id="heroHeader">
       <div class="mascot-wrap" id="mascotWrap">
         <img src="mascot.png" alt="波神帶你飛" onerror="this.style.display='none';this.parentElement.textContent='🐷';" />
@@ -522,12 +701,16 @@
       <div style="flex:1; min-width:0;">
         <div class="hero-title-row">
           <h1 class="hero-title">波神帶你飛</h1>
-          <span class="pill-tag">⚡ v3.0 八模型專家版</span>
+          <span class="pill-tag">🖥️ v3.5 戰情儀錶盤</span>
         </div>
         <div class="status-pill" id="syncStatusPill">
           <span class="dot-live"></span>
           <span id="syncStatusText">波神豬熱身分析中...</span>
         </div>
+      </div>
+      <div class="hdr-tools">
+        <button class="ico-btn" id="btnHdrTheme" onclick="toggleThemeMode()" title="切換深色/日間模式 (D)">🌙</button>
+        <button class="ico-btn" id="btnHdrNotify" onclick="toggleDesktopNotify()" title="桌面通知提醒">🔔</button>
       </div>
     </header>
 
@@ -715,9 +898,11 @@
     let CURRENT_CSV_NAME = 'live_odds_latest.csv';
     let DAILY_OVERVIEW = '';
     let AI_MODEL_LABEL = '內置量化引擎';
-    let TAB = 'picks';
+    let TAB = window.innerWidth >= 1120 ? 'dash' : 'picks';
     let ALL_VIEW = 'AI'; // AI | SCRAPER
     let COMPARE_VIEW = 'STEAM'; // STEAM | MODELS
+    let NEXT_POLL_AT = 0;
+    let LAST_NOTIFIED_KEY = '';
     let SEARCH = '';
     let LEAGUE = '';
     let VALUE_ONLY = false;
@@ -955,14 +1140,155 @@
     function switchTab(t) {
       TAB = t;
       document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === t));
+      syncSidebarActive();
       render();
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function syncSidebarActive() {
+      const dkey = (TAB === 'sim' && SIM_VIEW === 'EXPERT') ? 'expert' : TAB;
+      document.querySelectorAll('.side-btn').forEach((b) => b.classList.toggle('active', b.dataset.dtab === dkey));
     }
 
     function openExpertTab() {
       SIM_VIEW = 'EXPERT';
       switchTab('sim');
     }
+
+    /* ================= DESKTOP THEME, CLOCK, NOTIFICATIONS & HOTKEYS ================= */
+    function applyThemeFromPref() {
+      const dark = E.getPref('theme_mode', 'light') === 'dark';
+      document.body.classList.toggle('dark', dark);
+      const b1 = document.getElementById('btnSideTheme');
+      const b2 = document.getElementById('btnHdrTheme');
+      if (b1) b1.textContent = dark ? '☀️ 日間' : '🌙 夜間';
+      if (b2) b2.textContent = dark ? '☀️' : '🌙';
+    }
+
+    function toggleThemeMode() {
+      const next = document.body.classList.contains('dark') ? 'light' : 'dark';
+      E.setPref('theme_mode', next);
+      applyThemeFromPref();
+      showToast(next === 'dark' ? '🌙 已切換至深夜睇波深色模式' : '☀️ 已切換至球場日間模式');
+    }
+
+    function syncNotifyButtons() {
+      const on = E.getPref('desktop_notify', 'false') === 'true' && typeof Notification !== 'undefined' && Notification.permission === 'granted';
+      const b1 = document.getElementById('btnSideNotify');
+      const b2 = document.getElementById('btnHdrNotify');
+      if (b1) b1.textContent = on ? '🔔 已開' : '🔔 提醒';
+      if (b2) b2.style.borderColor = on ? '#10B981' : '';
+    }
+
+    async function toggleDesktopNotify() {
+      if (typeof Notification === 'undefined') { showToast('此瀏覽器不支援桌面通知'); return; }
+      const cur = E.getPref('desktop_notify', 'false') === 'true';
+      if (cur) {
+        E.setPref('desktop_notify', 'false');
+        syncNotifyButtons();
+        showToast('已關閉桌面即時通知');
+        return;
+      }
+      const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (perm === 'granted') {
+        E.setPref('desktop_notify', 'true');
+        syncNotifyButtons();
+        showToast('🔔 已開啟桌面提醒！偵測到高 +EV / 落飛 / 專家結算即彈通知');
+        try { new Notification('🐷 波神帶你飛桌面戰情台', { body: '桌面提醒已啟動！將即時推送高價值盤口與專家戰報。', icon: 'icons/icon-192.png' }); } catch (_) {}
+      } else {
+        showToast('⚠️ 請喺瀏覽器網址列允許通知權限');
+      }
+    }
+
+    function pushDesktopAlert(title, body) {
+      if (E.getPref('desktop_notify', 'false') !== 'true') return;
+      if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+      const key = title + '|' + body;
+      if (key === LAST_NOTIFIED_KEY) return;
+      LAST_NOTIFIED_KEY = key;
+      try { new Notification(title, { body, icon: 'icons/icon-192.png' }); } catch (_) {}
+    }
+
+    function startDesktopClock() {
+      const tick = () => {
+        const now = new Date();
+        const hkt = new Date(now.getTime() + (8 * 60 + now.getTimezoneOffset()) * 60000);
+        const p = (n) => String(n).padStart(2, '0');
+        const cEl = document.getElementById('deskClock');
+        if (cEl) cEl.textContent = `${p(hkt.getHours())}:${p(hkt.getMinutes())}:${p(hkt.getSeconds())}`;
+        const cdEl = document.getElementById('deskCountdown');
+        if (cdEl) {
+          if (NEXT_POLL_AT > Date.now()) {
+            const remSec = Math.max(0, Math.round((NEXT_POLL_AT - Date.now()) / 1000));
+            cdEl.textContent = `⏱️ 下次自動抓賠 ${p(Math.floor(remSec / 60))}:${p(remSec % 60)}`;
+          } else {
+            cdEl.textContent = `HKT ${p(hkt.getMonth() + 1)}/${p(hkt.getDate())} · 實時常駐監控`;
+          }
+        }
+      };
+      tick();
+      setInterval(tick, 1000);
+    }
+
+    function updateTickerAndSidebar() {
+      const scrAll = (SCR && SCR.getState().matches) || [];
+      const liveMs = scrAll.filter((m) => SCR.isLiveMatch(m));
+      const vals = MATCHES.filter((m) => m.isValue).sort((a, b) => b.bestBet.ev - a.bestBet.ev);
+      const radar = E.buildSteamRadar(MATCHES);
+
+      // Update Live Ticker Tape
+      const items = [];
+      liveMs.slice(0, 6).forEach((m) => {
+        const rr = m.runningResult || {};
+        const sc = rr.homeScore != null ? `${rr.homeScore}-${rr.awayScore}` : '開賽中';
+        const cr = rr.corner != null ? ` 🚩${rr.corner}` : '';
+        items.push(`<span class="ticker-item" onclick="openAiDetailFromScraper('${m.frontEndId || m.id}')">🔴 <b>${m.homeTeam?.name_ch || ''} ${sc} ${m.awayTeam?.name_ch || ''}</b>${cr}</span>`);
+      });
+      vals.slice(0, 6).forEach((m) => {
+        items.push(`<span class="ticker-item" onclick="openModal('${m.id}')">🍓 <b>${m.home}vs${m.away}</b> ${m.bestBet.sel} @${m.bestBet.odds} <span style="color:#FB7185;">(+${m.bestBet.ev}%)</span></span>`);
+      });
+      (radar.hotDrops || []).slice(0, 4).forEach((it) => {
+        items.push(`<span class="ticker-item" onclick="openModal('${it.match.id}')">🔥 落飛 ${it.match.home}vs${it.match.away} (${it.openOdds}→${it.currOdds})</span>`);
+      });
+      const track = document.getElementById('liveTickerTrack');
+      if (track) {
+        track.innerHTML = items.length ? items.join('') : '⚽ 波神 8 大模型實時待命 · 按 R 即時直連馬會刷新最新賠率';
+      }
+
+      // Update Sidebar Mini Portfolio Summary
+      const mini = document.getElementById('sideMiniBox');
+      if (mini) {
+        const mySum = S.getSummary();
+        const expSum = EXP ? EXP.getStats() : null;
+        mini.innerHTML = `
+          <div style="font-weight:900;color:var(--outline);margin-bottom:6px;display:flex;justify-content:space-between;">
+            <span>📊 實時戰情摘要</span>
+            <span style="color:${liveMs.length ? '#EF4444' : 'var(--muted)'};">${liveMs.length ? '🔴 ' + liveMs.length + ' 走地' : '賽前模式'}</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;margin:3px 0;"><span>🍓 今日 +EV</span><b style="color:#D43059;">${vals.length} 場</b></div>
+          <div style="display:flex;justify-content:space-between;margin:3px 0;"><span>🔥 落飛異動</span><b>${radar.hotDrops.length + (radar.ahOuMoves || []).length} 宗</b></div>
+          ${expSum ? `<div style="display:flex;justify-content:space-between;margin:3px 0;"><span>🤖 專家資產</span><b style="color:${expSum.netProfit >= 0 ? '#198241' : '#D43059'};">$${expSum.equity.toLocaleString()} (${expSum.roiPct >= 0 ? '+' : ''}${expSum.roiPct}%)</b></div>` : ''}
+          <div style="display:flex;justify-content:space-between;margin:3px 0;"><span>🐷 個人資產</span><b>$${mySum.equity.toLocaleString()}</b></div>`;
+      }
+      syncSidebarActive();
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+      if (e.key === 'Escape') {
+        closeScraperChartModal(); closeSharePreview(); closeFocusModal(); closeParlayModal(); closeBetModal(); closeModal();
+      } else if (e.key === 'r' || e.key === 'R') {
+        scrapeHkjcLiveNow(true);
+      } else if (e.key === 'd' || e.key === 'D') {
+        toggleThemeMode();
+      } else if (e.key === '1') switchTab('dash');
+      else if (e.key === '2') switchTab('picks');
+      else if (e.key === '3') switchTab('all');
+      else if (e.key === '4') openExpertTab();
+      else if (e.key === '5') { SIM_VIEW = 'BETS'; switchTab('sim'); }
+      else if (e.key === '6') switchTab('compare');
+      else if (e.key === '7') switchTab('settings');
+    });
 
     async function processCsvData(latestName, latestCsvText, earlyCsvText, runLlmIfKey = true, showFx = true, historyCsvText = null) {
       const t0 = performance.now();
@@ -1033,7 +1359,14 @@
         }
         if (EXP && EXP.autoSettleOnly) {
           const eRes = await EXP.autoSettleOnly(rows, RECENT_RESULTS);
-          if (eRes.settledCount > 0) settledNote += ` · 專家自動結算 ${eRes.settledCount} 注`;
+          if (eRes.settledCount > 0) {
+            settledNote += ` · 專家自動結算 ${eRes.settledCount} 注`;
+            pushDesktopAlert('🤖 波神專家自動結算', `已自動結算 ${eRes.settledCount} 注並更新經驗規則！`);
+          }
+        }
+        const topHot = MATCHES.find((m) => m.isValue && m.bestBet && m.bestBet.ev >= 5.0);
+        if (topHot) {
+          pushDesktopAlert('🍓 波神高價值盤提醒', `${topHot.home} vs ${topHot.away}：${topHot.bestBet.sel} @ ${topHot.bestBet.odds} (EV +${topHot.bestBet.ev}%)`);
         }
 
         setProgress(true, 100, '⚡ 波神帶你飛全部分析完成！', 5);
@@ -1198,7 +1531,13 @@
       if (SCRAPER_TIMER) { clearInterval(SCRAPER_TIMER); SCRAPER_TIMER = null; }
       const mins = Number(E.getPref('scraper_poll_min', '0')) || 0;
       if (mins > 0) {
-        SCRAPER_TIMER = setInterval(() => { scrapeHkjcLiveNow(false); }, mins * 60000);
+        NEXT_POLL_AT = Date.now() + mins * 60000;
+        SCRAPER_TIMER = setInterval(() => {
+          NEXT_POLL_AT = Date.now() + mins * 60000;
+          scrapeHkjcLiveNow(false);
+        }, mins * 60000);
+      } else {
+        NEXT_POLL_AT = 0;
       }
     }
 
@@ -3101,13 +3440,220 @@
       box.innerHTML = list.length ? list.map(renderMatchCard).join('') : '<div class="speech-card" style="text-align:center;color:var(--muted);">搵唔到符合條件嘅賽事 🐷</div>';
     }
 
+    function renderDashboard() {
+      const scrAll = (SCR && SCR.getState().matches) || [];
+      const liveMs = scrAll.filter((m) => SCR.isLiveMatch(m));
+      const vals = MATCHES.filter((m) => m.isValue).sort((a, b) => b.bestBet.ev - a.bestBet.ev);
+      const top10 = (vals.length >= 6 ? vals : [...MATCHES].sort((a, b) => (b.bestBet?.ev || -99) - (a.bestBet?.ev || -99))).slice(0, 10);
+      const radar = E.buildSteamRadar(MATCHES);
+      const mySum = S.getSummary();
+      const expLedger = EXP ? EXP.loadLedger() : null;
+      const expSum = EXP ? EXP.getStats(expLedger) : null;
+      const topEv = vals.length ? Math.max(...vals.map((m) => m.bestBet.ev)).toFixed(1) : '0.0';
+      const steamTotal = radar.hotDrops.length + (radar.ahOuMoves || []).length + radar.driftAlarms.length;
+
+      // Average vig across 5 markets
+      const avgOf = (arr) => arr.length ? +(arr.reduce((a, x) => a + x, 0) / arr.length).toFixed(1) : 0;
+      const vigRows = [
+        ['讓球盤 HDC', avgOf(MATCHES.filter((m) => m.hdcVig > 0).map((m) => m.hdcVig))],
+        ['入球大細 HIL', avgOf(MATCHES.filter((m) => m.hilVig > 0).map((m) => m.hilVig))],
+        ['角球大細 CHL', avgOf(MATCHES.filter((m) => m.chlVig > 0).map((m) => m.chlVig))],
+        ['讓球主客和 HHA', avgOf(MATCHES.filter((m) => m.hhaVig > 0).map((m) => m.hhaVig))],
+        ['主客和 HAD', avgOf(MATCHES.filter((m) => m.hadVig > 0).map((m) => m.hadVig))],
+      ].filter((x) => x[1] > 0).sort((a, b) => a[1] - b[1]);
+
+      // Top leagues distribution
+      const lgMap = {};
+      for (const m of MATCHES) {
+        if (!lgMap[m.tournament]) lgMap[m.tournament] = { name: m.tournament, total: 0, val: 0 };
+        lgMap[m.tournament].total++;
+        if (m.isValue) lgMap[m.tournament].val++;
+      }
+      const topLeagues = Object.values(lgMap).sort((a, b) => (b.val * 3 + b.total) - (a.val * 3 + a.total)).slice(0, 6);
+      const maxLg = Math.max(1, ...topLeagues.map((x) => x.total));
+
+      // Upcoming within 6h
+      const nowMs = Date.now();
+      const soonMs = MATCHES.filter((m) => {
+        const ko = Date.parse(String(m.kickoff || '').replace(' ', 'T') + ':00+08:00');
+        return isFinite(ko) && ko >= nowMs - 15 * 60000 && ko <= nowMs + 6 * 3600000;
+      }).sort((a, b) => String(a.kickoff).localeCompare(String(b.kickoff))).slice(0, 6);
+
+      const q = E.getQuotaState();
+      const allSteam = [
+        ...radar.hotDrops.map((x) => ({ ...x, tag: '🔥急跌', isDrift: false })),
+        ...(radar.ahOuMoves || []).map((x) => ({ ...x, tag: '🎯變盤', isDrift: false })),
+        ...radar.driftAlarms.map((x) => ({ ...x, tag: '🟨走資', isDrift: true })),
+      ].slice(0, 6);
+
+      return `
+        <section class="dash-kpi-strip tnum">
+          <div class="kpi-card sky" style="cursor:pointer;" onclick="switchTab('all')"><div class="kpi-label">⚽ 馬會賽事</div><div class="kpi-val">${MATCHES.length} 場</div><div class="kpi-sub">${liveMs.length ? `🔴 ${liveMs.length} 場走地中` : `${new Set(MATCHES.map(m => m.tournament)).size} 個聯賽`}</div></div>
+          <div class="kpi-card pink" style="cursor:pointer;" onclick="switchTab('picks')"><div class="kpi-label">🍓 +EV 價值盤</div><div class="kpi-val">${vals.length} 場</div><div class="kpi-sub">最高 EV +${topEv}%</div></div>
+          <div class="kpi-card grass" style="cursor:pointer;" onclick="openExpertTab()"><div class="kpi-label">🤖 24/7 專家資產</div><div class="kpi-val">$${expSum ? expSum.equity.toLocaleString() : '10,000'}</div><div class="kpi-sub">ROI ${expSum && expSum.roiPct >= 0 ? '+' : ''}${expSum ? expSum.roiPct : 0}% · 勝率 ${expSum ? expSum.winRatePct : 0}%</div></div>
+          <div class="kpi-card sun" style="cursor:pointer;" onclick="SIM_VIEW='BETS';switchTab('sim')"><div class="kpi-label">🐷 個人模擬資產</div><div class="kpi-val">$${mySum.equity.toLocaleString()}</div><div class="kpi-sub">進行中 ${mySum.pendingCount} 注 · ${mySum.netProfit >= 0 ? '+' : ''}$${mySum.netProfit}</div></div>
+          <div class="kpi-card pink" style="cursor:pointer;" onclick="COMPARE_VIEW='STEAM';switchTab('compare')"><div class="kpi-label">🔥 落飛雷達異動</div><div class="kpi-val">${steamTotal} 宗</div><div class="kpi-sub">急跌 ${radar.hotDrops.length} · 變盤 ${(radar.ahOuMoves || []).length}</div></div>
+          <div class="kpi-card sky"><div class="kpi-label">💧 最低平均抽水</div><div class="kpi-val">${vigRows[0] ? vigRows[0][1] + '%' : '-'}</div><div class="kpi-sub">${vigRows[0] ? vigRows[0][0] : '馬會實時'}</div></div>
+        </section>
+
+        <div class="dash-bento">
+          <!-- LEFT COLUMN: Value Leaderboard + Live/Soon Monitor + Charts -->
+          <div style="display:flex;flex-direction:column;gap:12px;min-width:0;">
+            <section class="dash-card">
+              <div class="dash-card-head">
+                <div class="dash-card-title">🏆 今日 Top 10 價值盤排行榜（8 大模型融合）</div>
+                <button class="btn btn-sun btn-xs" onclick="switchTab('picks')">全部精選 →</button>
+              </div>
+              <div style="overflow-x:auto;">
+                <table class="pro-tbl tnum">
+                  <thead>
+                    <tr><th>賽事 / 聯賽</th><th>開賽</th><th>最佳盤口</th><th>賠率</th><th>勝率</th><th>EV</th><th>共識</th><th>操作</th></tr>
+                  </thead>
+                  <tbody>
+                    ${top10.map((m) => {
+                      const bb = m.bestBet || {};
+                      const inB = isInBasket(m.id);
+                      return `
+                        <tr class="pro-row" onclick="openModal('${m.id}')">
+                          <td>
+                            <div style="font-weight:900;color:var(--outline);">${m.home} <span style="color:var(--pink);">vs</span> ${m.away}</div>
+                            <div style="font-size:10.5px;color:var(--muted);">${m.id} · ${m.tournament}</div>
+                          </td>
+                          <td style="white-space:nowrap;color:var(--muted);font-weight:700;">${m.kickoff.slice(5)}</td>
+                          <td><b>${bb.sel || '-'}</b><div style="font-size:10px;color:var(--muted);">水 ${bb.marketVig || '-'}%</div></td>
+                          <td style="font-weight:900;">${bb.odds || '-'}</td>
+                          <td style="font-weight:800;">${bb.prob || '-'}%</td>
+                          <td style="font-weight:900;color:${(bb.ev || 0) > 0 ? '#D43059' : 'var(--muted)'};">${(bb.ev || 0) >= 0 ? '+' : ''}${bb.ev || 0}%</td>
+                          <td><span class="badge b-${m.tier}">${m.agree}/8</span></td>
+                          <td style="white-space:nowrap;">
+                            <button class="btn ${inB ? 'btn-pink' : 'btn-blush'} btn-xs" onclick="event.stopPropagation();toggleParlayLeg('${m.id}',0)">${inB ? '✓' : '➕'}</button>
+                            <button class="btn btn-sun btn-xs" onclick="event.stopPropagation();openBetModal('${m.id}',0)">🎫</button>
+                          </td>
+                        </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="dash-card">
+              <div class="dash-card-head">
+                <div class="dash-card-title">${liveMs.length ? `🔴 即場走地實時監控台 (${liveMs.length}場)` : `⏰ 未來 6 小時即將開波 (${soonMs.length}場)`}</div>
+                <button class="btn btn-soft btn-xs" onclick="ALL_VIEW='${liveMs.length ? 'SCRAPER' : 'AI'}';switchTab('all')">更多 →</button>
+              </div>
+              ${liveMs.length ? `
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;">
+                  ${liveMs.slice(0, 6).map((m) => {
+                    const rr = m.runningResult || {};
+                    const sc = rr.homeScore != null ? `${rr.homeScore} - ${rr.awayScore}` : '開賽中';
+                    const cr = rr.corner != null ? `🚩 ${rr.homeCorner ?? '?'}-${rr.awayCorner ?? '?'} (${rr.corner})` : '';
+                    return `
+                      <div class="parlay-leg-row" style="margin:0;cursor:pointer;" onclick="openAiDetailFromScraper('${m.frontEndId || m.id}')">
+                        <div style="display:flex;justify-content:space-between;align-items:center;">
+                          <span class="live-pill">🔴 ${SCR.liveStatusLabel(m)}</span>
+                          <span class="score-pill tnum">${sc}</span>
+                        </div>
+                        <div style="font-weight:900;margin-top:6px;color:var(--outline);">${m.homeTeam?.name_ch || ''} vs ${m.awayTeam?.name_ch || ''}</div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;font-size:11px;color:var(--muted);">
+                          <span>${cr || m.tournament?.name_ch || ''}</span>
+                          <span style="color:var(--pink-dark);font-weight:900;">🤖 走地AI →</span>
+                        </div>
+                      </div>`;
+                  }).join('')}
+                </div>` : (soonMs.length ? `
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:8px;">
+                  ${soonMs.map((m) => `
+                    <div class="parlay-leg-row" style="margin:0;cursor:pointer;" onclick="openModal('${m.id}')">
+                      <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);">
+                        <span>${m.tournament}</span>
+                        <b class="tnum" style="color:var(--sky-dark);">⏰ ${m.kickoff.slice(5)}</b>
+                      </div>
+                      <div style="font-weight:900;margin-top:4px;color:var(--outline);">${m.home} vs ${m.away}</div>
+                      <div style="font-size:11px;margin-top:3px;" class="tnum">${m.bestBet?.sel || '-'} @ ${m.bestBet?.odds || '-'} <b style="color:${(m.bestBet?.ev || 0) > 0 ? '#D43059' : 'var(--muted)'};">(EV ${m.bestBet?.ev >= 0 ? '+' : ''}${m.bestBet?.ev}%)</b></div>
+                    </div>`).join('')}
+                </div>` : '<div style="font-size:12px;color:var(--muted);text-align:center;padding:12px;">目前暫無走地波或 6 小時內開波賽事</div>')}
+            </section>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
+              <section class="dash-card">
+                <div class="dash-card-title" style="margin-bottom:8px;">📊 今日熱門聯賽分佈（+EV / 總場數）</div>
+                ${topLeagues.map((lg) => `
+                  <div class="bar-row tnum">
+                    <span class="bar-lbl" title="${lg.name}">${lg.name}</span>
+                    <div class="bar-track"><div class="bar-fill ${lg.val > 0 ? 'ev' : ''}" style="width:${Math.round((lg.total / maxLg) * 100)}%"></div></div>
+                    <span class="bar-val">${lg.val}/${lg.total}</span>
+                  </div>`).join('')}
+              </section>
+              <section class="dash-card">
+                <div class="dash-card-title" style="margin-bottom:8px;">💧 馬會 5 大盤口平均抽水對比（越低越抵）</div>
+                ${vigRows.map(([lbl, v]) => `
+                  <div class="bar-row tnum">
+                    <span class="bar-lbl">${lbl}</span>
+                    <div class="bar-track"><div class="bar-fill vig" style="width:${Math.min(100, Math.round((v / 16) * 100))}%"></div></div>
+                    <span class="bar-val">${v}%</span>
+                  </div>`).join('')}
+              </section>
+            </div>
+          </div>
+
+          <!-- RIGHT COLUMN: Expert Live Widget + Steam Feed + AI Overview -->
+          <div style="display:flex;flex-direction:column;gap:12px;min-width:0;">
+            <section class="dash-card" style="border-color:var(--outline);">
+              <div class="dash-card-head">
+                <div class="dash-card-title">🤖 24/7 自主投注專家戰情</div>
+                <button class="btn btn-pink btn-xs" onclick="openExpertTab()">進入專家台 →</button>
+              </div>
+              ${expSum ? `
+                <div class="cmp-grid tnum" style="margin-top:0;">
+                  <div class="cmp-pill"><div class="k">總資產 / ROI</div><div class="v" style="color:${expSum.netProfit >= 0 ? '#198241' : '#D43059'};">$${expSum.equity.toLocaleString()} (${expSum.roiPct >= 0 ? '+' : ''}${expSum.roiPct}%)</div></div>
+                  <div class="cmp-pill"><div class="k">模式 / 進行中</div><div class="v">${expLedger.strategy?.modeLabel || '穩健'} · ${expSum.pendingCount}注</div></div>
+                </div>
+                <div class="chart-box tnum" style="margin-top:8px;padding:6px;">
+                  ${renderSvgLineChart(expSum.equityCurve, { color: expSum.netProfit >= 0 ? '#259449' : '#DF4268', fill: expSum.netProfit >= 0 ? 'rgba(91,196,42,0.16)' : 'rgba(223,66,104,0.14)', prefix: '$', emptyMsg: '完成結算後顯示專家成長曲線' })}
+                </div>
+                <div style="font-size:11.5px;color:var(--muted);margin-top:8px;line-height:1.5;">${expLedger.summaryText || ''}</div>
+                <div class="action-row" style="margin-top:8px;">
+                  <button class="btn btn-pink btn-xs" style="flex:1;" onclick="runExpertNow()">⚡ 巡盤落注</button>
+                  <button class="btn btn-grass btn-xs" style="flex:1;" onclick="settleExpertNow()">⚖️ 自動結算</button>
+                </div>` : ''}
+            </section>
+
+            <section class="dash-card">
+              <div class="dash-card-head">
+                <div class="dash-card-title">🔥 即時落飛雷達快訊</div>
+                <button class="btn btn-soft btn-xs" onclick="COMPARE_VIEW='STEAM';switchTab('compare')">全部 →</button>
+              </div>
+              ${allSteam.length ? allSteam.map((it) => `
+                <div class="parlay-leg-row" style="cursor:pointer;" onclick="openModal('${it.match.id}')">
+                  <div style="display:flex;justify-content:space-between;font-size:11.5px;">
+                    <b>${it.tag} ${it.match.home} vs ${it.match.away}</b>
+                    <b class="tnum" style="color:${it.isDrift ? '#B85200' : '#D43059'};">${it.openOdds} → ${it.currOdds}</b>
+                  </div>
+                  <div style="font-size:10.5px;color:var(--muted);margin-top:2px;">${it.sideLabel} · ${it.openTime}→${it.currTime}</div>
+                </div>`).join('') : '<div style="font-size:12px;color:var(--muted);text-align:center;padding:12px;">暫無大幅急跌落飛，持續監控中 ⚡</div>'}
+            </section>
+
+            <section class="dash-card">
+              <div class="dash-card-head">
+                <div class="dash-card-title">🐷 波神全日盤路總評</div>
+                <button class="btn btn-sun btn-xs" id="btnRunAiNow" onclick="triggerAiNow()">✨ AI點評 (${Math.max(0, (q.limit || 50) - (q.used || 0))})</button>
+              </div>
+              <p class="speech-text" style="font-size:12.5px;">${DAILY_OVERVIEW}</p>
+              <div style="font-size:11px;color:var(--muted);margin-top:6px;">引擎：${AI_MODEL_LABEL}</div>
+            </section>
+          </div>
+        </div>`;
+    }
+
     function render() {
       const root = document.getElementById('appMain');
-      if (TAB === 'picks') root.innerHTML = renderPicks();
+      if (TAB === 'dash') root.innerHTML = renderDashboard();
+      else if (TAB === 'picks') root.innerHTML = renderPicks();
       else if (TAB === 'all') root.innerHTML = renderAll();
       else if (TAB === 'sim') root.innerHTML = renderSimTab();
       else if (TAB === 'compare') root.innerHTML = renderCompare();
       else root.innerHTML = renderSettings();
+      updateTickerAndSidebar();
     }
 
     /* ================= DAILY FOCUS TICKET ("今日重心推薦") ================= */
@@ -3574,6 +4120,9 @@
     };
 
     async function boot() {
+      applyThemeFromPref();
+      syncNotifyButtons();
+      startDesktopClock();
       loadScraperWatchlist();
       if (SCR) SCR.loadCachedState();
       setupScraperTimer();
