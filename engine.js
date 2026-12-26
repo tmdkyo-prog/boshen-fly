@@ -459,6 +459,7 @@ window.HKJCEngine = (function () {
   }
 
   function ahLabel(line, side) {
+    if (Math.abs(line) < 1e-6) return side === 'H' ? '主平手 (0)' : '客平手 (0)';
     const sign = line > 0 ? '+' : '';
     if (side === 'H') return line < 0 ? `主讓球 (${line})` : `主受讓 (${sign}${line})`;
     const opp = -line, os = opp > 0 ? '+' : '';
@@ -805,8 +806,14 @@ window.HKJCEngine = (function () {
         const hhaGeo = [0, 1, 2].map((i) => Math.exp(0.60 * Math.log(Math.max(eps, hhaShin[i])) + 0.40 * Math.log(Math.max(eps, dcHha[i]))));
         const hhaSum = hhaGeo.reduce((a, b) => a + b, 0);
         const hhaP = hhaGeo.map((x) => x / hhaSum);
-        const hhaTag = hhaLine > 0 ? `+${hhaLine}` : `${hhaLine}`;
-        [[`讓球主勝 HHA-H (${hhaTag})`, hhaH, 0, 'H'], [`讓球和局 HHA-D (${hhaTag})`, hhaD, 1, 'D'], [`讓球客勝 HHA-A (${hhaTag})`, hhaA, 2, 'A']].forEach(([sel, od, idx, side]) => {
+        const hhaHomeTag = hhaLine > 0 ? `+${hhaLine}` : `${hhaLine}`;
+        const hhaAwayVal = -hhaLine;
+        const hhaAwayTag = hhaAwayVal > 0 ? `+${hhaAwayVal}` : `${hhaAwayVal}`;
+        [
+          [`讓球主勝 HHA-H (${hhaHomeTag})`, hhaH, 0, 'H'],
+          [`讓球和局 HHA-D (主${hhaHomeTag}/客${hhaAwayTag})`, hhaD, 1, 'D'],
+          [`讓球客勝 HHA-A (${hhaAwayTag})`, hhaA, 2, 'A'],
+        ].forEach(([sel, od, idx, side]) => {
           const pm = hhaP[idx], pr = 1 / od;
           hhaCands.push(scoreCand({ market: '讓球主客和', marketType: 'HHA', side, line: hhaLine, sel, odds: od, marketVig: hhaVig, prob: +(pm * 100).toFixed(1), imp: +(pr * 100).toFixed(1), ev: +((pm * od - 1) * 100).toFixed(2), edge: +((pm - pr) * 100).toFixed(2), kelly: kellyPct(pm, od) }));
         });

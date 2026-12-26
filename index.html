@@ -894,11 +894,11 @@
 
   <input type="file" id="browserFileInput" accept=".csv,text/csv" style="display:none;" />
   <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none;" />
-  <script src="engine.js?v=4.0"></script>
-  <script src="sim_bet.js?v=4.0"></script>
-  <script src="share_card.js?v=4.0"></script>
-  <script src="hkjc_scraper.js?v=4.0"></script>
-  <script src="expert_agent.js?v=4.0"></script>
+  <script src="engine.js?v=4.0.1"></script>
+  <script src="sim_bet.js?v=4.0.1"></script>
+  <script src="share_card.js?v=4.0.1"></script>
+  <script src="hkjc_scraper.js?v=4.0.1"></script>
+  <script src="expert_agent.js?v=4.0.1"></script>
   <script>
     const E = window.HKJCEngine;
     const S = window.HKJCSimBet;
@@ -2037,6 +2037,18 @@
       return `<div class="scr-pool-box"><div class="scr-pool-head"><span>${title}</span>${cond}</div><div class="scr-odds-row">${cells}</div></div>`;
     }
 
+    function flipCondStr(cond) {
+      if (!cond) return '';
+      return String(cond).split('/').map((part) => {
+        const s = part.trim();
+        const n = parseFloat(s);
+        if (!isFinite(n) || Math.abs(n) < 1e-6) return s.replace(/^[+-]/, '');
+        const flipped = -n;
+        const txt = Number.isInteger(flipped) && !s.includes('.') ? String(flipped) : flipped.toFixed(s.includes('.') ? (s.split('.')[1] || '').length : 0);
+        return flipped > 0 ? '+' + txt : txt;
+      }).join('/');
+    }
+
     function renderScraperCard(m) {
       const live = SCR.isLiveMatch(m);
       const sel = SCRAPER_SELECTED.has(m.id);
@@ -2044,6 +2056,10 @@
       const p = m.pools || {};
       const pp = m.prevPools || {};
       const rr = m.runningResult;
+      const hdcCondH = (p.HDC && p.HDC.condition) || '';
+      const hdcCondA = flipCondStr(hdcCondH);
+      const hhaCondH = (p.HHA && p.HHA.condition) ? String(p.HHA.condition).replace(/\.0$/, '') : '';
+      const hhaCondA = flipCondStr(hhaCondH);
       const scoreHtml = (rr && rr.homeScore != null) ? `<span class="score-pill tnum">${rr.homeScore} - ${rr.awayScore}</span>` : '';
       const cornerHtml = (rr && rr.corner != null) ? `<span class="corner-pill tnum">🚩 ${rr.homeCorner ?? '?'}-${rr.awayCorner ?? '?'} (共${rr.corner})</span>` : '';
       const ko = String(m.kickOffTime || '').slice(5, 16).replace('T', ' ');
@@ -2064,7 +2080,7 @@
           </div>
           <div class="scr-pools">
             ${renderScraperPoolBox('主客和 HAD', p.HAD, pp.HAD, [['H','主'],['D','和'],['A','客']], false)}
-            ${renderScraperPoolBox('讓球 HDC', p.HDC, pp.HDC, [['H','主'],['A','客']], true)}
+            ${renderScraperPoolBox('讓球 HDC', p.HDC, pp.HDC, [['H', hdcCondH ? `主(${hdcCondH})` : '主'], ['A', hdcCondA ? `客(${hdcCondA})` : '客']], false)}
             ${renderScraperPoolBox('入球大細 HIL', p.HIL, pp.HIL, [['H','大'],['L','細']], true)}
             ${renderScraperPoolBox('角球大細 CHL', p.CHL, pp.CHL, [['H','大'],['L','細']], true)}
           </div>
@@ -2072,7 +2088,7 @@
             <div class="scr-pools">
               ${renderScraperPoolBox('半場主客和 FHA', p.FHA, pp.FHA, [['H','主'],['D','和'],['A','客']], false)}
               ${renderScraperPoolBox('半場大細 FHL', p.FHL, pp.FHL, [['H','大'],['L','細']], true)}
-              ${renderScraperPoolBox('讓球主客和 HHA', p.HHA, pp.HHA, [['H','主'],['D','和'],['A','客']], true)}
+              ${renderScraperPoolBox('讓球主客和 HHA', p.HHA, pp.HHA, [['H', hhaCondH ? `主(${hhaCondH})` : '主'], ['D','和'], ['A', hhaCondA ? `客(${hhaCondA})` : '客']], false)}
               ${renderScraperPoolBox('第一隊入球 FTS', p.FTS, pp.FTS, [['H','主'],['A','客'],['N','無']], false)}
               ${renderScraperPoolBox('主隊入球 HLH', p.HLH, pp.HLH, [['H','大'],['L','細']], true)}
               ${renderScraperPoolBox('客隊入球 HLA', p.HLA, pp.HLA, [['H','大'],['L','細']], true)}

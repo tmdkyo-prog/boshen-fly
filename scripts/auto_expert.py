@@ -1042,9 +1042,12 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts, intel_map=None
             tilt = max(-0.025, min(0.025, (elo_p[0] - shin[0]) * 0.18)) if both_real else 0.0
             ph = max(0.05, min(0.95, dc["ah"]["pH"] + tilt))
             pa = 1.0 - ph
-            s_h = f"HDC 主讓 ({hdc_line})" if hdc_line < 0 else f"HDC 主受讓 (+{hdc_line})"
-            opp = -hdc_line
-            s_a = f"HDC 客受讓 (+{opp})" if opp > 0 else f"HDC 客讓 ({opp})"
+            if abs(hdc_line) < 1e-6:
+                s_h, s_a = "HDC 主平手 (0)", "HDC 客平手 (0)"
+            else:
+                s_h = f"HDC 主讓 ({hdc_line})" if hdc_line < 0 else f"HDC 主受讓 (+{hdc_line})"
+                opp = -hdc_line
+                s_a = f"HDC 客受讓 (+{opp})" if opp > 0 else f"HDC 客讓 ({opp})"
             cands.append({"marketType": "HDC", "side": "H", "line": hdc_line, "sel": s_h, "odds": hdc_h, "prob": round(ph * 100, 1), "ev": round(dc["ah"]["evH"] + tilt * 100, 2), "vig": hdc_vig})
             cands.append({"marketType": "HDC", "side": "A", "line": hdc_line, "sel": s_a, "odds": hdc_a, "prob": round(pa * 100, 1), "ev": round(dc["ah"]["evA"] - tilt * 100, 2), "vig": hdc_vig})
         if hil_vig > 0:
@@ -1078,8 +1081,10 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts, intel_map=None
             hha_g = [math.exp(0.60 * math.log(max(1e-4, hs[k])) + 0.40 * math.log(max(1e-4, [phh, phd, pha][k]))) for k in range(3)]
             hha_s = sum(hha_g)
             hha_p = [x / hha_s for x in hha_g]
-            htag = f"+{hha_line}" if hha_line > 0 else f"{hha_line}"
-            for idx, (lbl, od, side) in enumerate(((f"讓球主勝 HHA-H ({htag})", hha_h, "H"), (f"讓球和局 HHA-D ({htag})", hha_d, "D"), (f"讓球客勝 HHA-A ({htag})", hha_a, "A"))):
+            htag_h = f"+{int(hha_line) if float(hha_line).is_integer() else hha_line}" if hha_line > 0 else f"{int(hha_line) if float(hha_line).is_integer() else hha_line}"
+            hha_away = -hha_line
+            htag_a = f"+{int(hha_away) if float(hha_away).is_integer() else hha_away}" if hha_away > 0 else f"{int(hha_away) if float(hha_away).is_integer() else hha_away}"
+            for idx, (lbl, od, side) in enumerate(((f"讓球主勝 HHA-H ({htag_h})", hha_h, "H"), (f"讓球和局 HHA-D (主{htag_h}/客{htag_a})", hha_d, "D"), (f"讓球客勝 HHA-A ({htag_a})", hha_a, "A"))):
                 pm = hha_p[idx]
                 cands.append({"marketType": "HHA", "side": side, "line": hha_line, "sel": lbl, "odds": od, "prob": round(pm * 100, 1), "ev": round((pm * od - 1.0) * 100, 2), "vig": hha_vig})
 
