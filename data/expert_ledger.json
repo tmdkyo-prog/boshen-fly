@@ -1,20 +1,20 @@
 {
-  "version": "3.0",
-  "name": "波神自主投注專家 AI (8大模型·單注/多串·CLV防重疊)",
-  "updatedAt": "2026-12-26T23:39:45+08:00",
+  "version": "4.0",
+  "name": "波神自主投注專家 AI v4.0 (8大模型·全球情報·高頻單/多串)",
+  "updatedAt": "2026-12-27T03:42:22+08:00",
   "initialBankroll": 10000.0,
   "cash": 10244.8,
   "strategy": {
-    "minEv": 2.5,
-    "minProb": 40.0,
-    "maxOdds": 3.6,
+    "minEv": 1.8,
+    "minProb": 38.0,
+    "maxOdds": 3.8,
     "kellyScale": 1.0,
-    "parlayMinEv": 5.0,
-    "parlayMinHitProb": 25.0,
+    "parlayMinEv": 3.8,
+    "parlayMinHitProb": 22.0,
     "parlayScale": 1.0,
-    "dailyCapPct": 15.0,
-    "maxPending": 6,
-    "maxPendingParlays": 2,
+    "dailyCapPct": 25.0,
+    "maxPending": 12,
+    "maxPendingParlays": 4,
     "preferMarkets": [
       "HDC",
       "HIL"
@@ -27,7 +27,9 @@
       "HHA": 1.0,
       "FHA": 0.95
     },
-    "modeLabel": "穩健平衡模式"
+    "modeLabel": "穩健平衡模式",
+    "maxSinglesPerCycle": 3,
+    "maxParlaysPerCycle": 2
   },
   "summaryText": "累計已結算 4 注，勝率 66.7%，總盈虧 +HK$244.8（ROI +33.1%）。單注 3注 (ROI +51.3%)｜多串 1注 (ROI -16.0%)。目前處於【穩健平衡模式】。",
   "lessons": [
