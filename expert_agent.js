@@ -11,7 +11,7 @@ window.BoshenExpert = (function () {
 
   const MARKET_LABELS = {
     HAD: '主客和', HDC: '讓球盤', HIL: '入球大細',
-    FHA: '半場', CHL: '角球', HHA: '讓球主客和',
+    FHA: '半場', FHL: '半場大細', CHL: '角球', HHA: '讓球主客和',
     HLH: '主隊入球', HLA: '客隊入球', PARLAY: '多串過關',
   };
 
@@ -31,33 +31,36 @@ window.BoshenExpert = (function () {
   function defaultLedger() {
     const t = nowTs();
     return {
-      version: '2.7',
-      name: '波神自主投注專家 AI (6大模型·單注/多串雙軌)',
+      version: '4.0',
+      name: '波神自主投注專家 AI v4.0 (8大模型·全球情報·高頻單/多串)',
       updatedAt: t,
       initialBankroll: 10000,
       cash: 10000,
       strategy: {
-        minEv: 2.5,
-        minProb: 40.0,
-        maxOdds: 3.6,
+        minEv: 1.8,
+        minProb: 38.0,
+        maxOdds: 3.8,
         kellyScale: 1.0,
-        parlayMinEv: 5.0,
-        parlayMinHitProb: 25.0,
+        parlayMinEv: 3.8,
+        parlayMinHitProb: 22.0,
         parlayScale: 1.0,
-        dailyCapPct: 15.0,
-        maxPending: 6,
-        maxPendingParlays: 2,
-        preferMarkets: ['HDC', 'HIL'],
+        dailyCapPct: 25.0,
+        maxPending: 12,
+        maxPendingParlays: 4,
+        maxSinglesPerCycle: 3,
+        maxParlaysPerCycle: 2,
+        preferMarkets: ['HDC', 'HIL', 'FHL'],
         avoidLeagues: [],
-        marketWeights: { HAD: 1.0, HDC: 1.1, HIL: 1.05, HHA: 1.0, FHA: 0.95 },
-        modeLabel: '穩健平衡模式',
+        marketWeights: { HAD: 1.0, HDC: 1.12, HIL: 1.06, HHA: 1.02, FHA: 0.96, FHL: 1.04, HLH: 1.0, HLA: 1.0 },
+        modeLabel: '⚖️ 積極平衡模式',
+        profileKey: 'BALANCED',
       },
-      summaryText: '專家已升級至 v2.7（6 大量化模型＋單注／多串智能決策），初始本金 HK$10,000，可每 30 分鐘雲端自動巡盤，亦可隨時手動觸發即場揀波落注、逐關結算同經驗復盤！',
+      summaryText: '專家已升級至 v4.0（8 大量化模型＋全球國際莊家＆近5場情報＋高頻單注／多串雙軌），每 30 分鐘雲端自動巡盤，亦可隨時一鍵「🔎 搜查最新情報並巡盤」即場出擊！',
       lessons: [{
         at: t,
         type: 'INIT',
-        title: '🚀 波神專家 v2.7 升級（6大模型＋單注/多串雙軌）',
-        detail: '升級至 6 大量化模型，並自動用 2^n 滾雪球 EV 判斷幾時出單注、幾時出 2串1 / 3串4，賽後分開統計單注與多串 ROI 並動態調整規則。',
+        title: '🚀 波神專家 v4.0 升級（全球情報雷達＋11玩法＋高頻雙軌）',
+        detail: '接入國際莊家賠率印證（DraftKings/bet365）、近5場真實戰績及傷停新聞掃描，擴充至 9 大可結算玩法（含半場大細 FHL），並提升落注頻率（每輪最多 3 單注＋2 多串）。',
       }],
       bets: [],
       aiReview: null,
@@ -67,10 +70,41 @@ window.BoshenExpert = (function () {
   function ensureDefaults(obj) {
     const def = defaultLedger();
     if (!obj.strategy) obj.strategy = { ...def.strategy };
+    if (String(obj.version || '0') < '4.0') {
+      obj.strategy.minEv = Math.min(Number(obj.strategy.minEv || 2.5), 1.8);
+      obj.strategy.minProb = Math.min(Number(obj.strategy.minProb || 40), 38);
+      obj.strategy.maxOdds = Math.max(Number(obj.strategy.maxOdds || 3.6), 3.8);
+      obj.strategy.parlayMinEv = Math.min(Number(obj.strategy.parlayMinEv || 5.0), 3.8);
+      obj.strategy.parlayMinHitProb = Math.min(Number(obj.strategy.parlayMinHitProb || 25), 22);
+      obj.strategy.dailyCapPct = Math.max(Number(obj.strategy.dailyCapPct || 15), 25);
+      obj.strategy.maxPending = Math.max(Number(obj.strategy.maxPending || 6), 12);
+      obj.strategy.maxPendingParlays = Math.max(Number(obj.strategy.maxPendingParlays || 2), 4);
+      obj.strategy.maxSinglesPerCycle = 3;
+      obj.strategy.maxParlaysPerCycle = 2;
+      obj.version = '4.0';
+    }
     for (const [k, v] of Object.entries(def.strategy)) {
       if (obj.strategy[k] === undefined) obj.strategy[k] = v;
     }
     return obj;
+  }
+
+  function setCustomBankroll(newBankroll, resetHistory = false) {
+    const val = Math.max(500, Math.round(Number(newBankroll || 10000) / 10) * 10);
+    const ledger = loadLedger();
+    if (resetHistory) {
+      const fresh = defaultLedger();
+      fresh.initialBankroll = val;
+      fresh.cash = val;
+      saveLedger(fresh);
+      return fresh;
+    }
+    const diff = val - Number(ledger.initialBankroll || 10000);
+    ledger.initialBankroll = val;
+    ledger.cash = Math.max(0, +(Number(ledger.cash || 0) + diff).toFixed(2));
+    ledger.updatedAt = nowTs();
+    saveLedger(ledger);
+    return ledger;
   }
 
   function loadLedger() {
@@ -295,13 +329,17 @@ window.BoshenExpert = (function () {
   }
 
   function lookupScore(item, byId, recentResults) {
-    if (item.marketType !== 'FHA' && byId[item.frontEndId]) {
+    const isHt = item.marketType === 'FHA' || item.marketType === 'FHL';
+    if (!isHt && byId[item.frontEndId]) {
       return { hg: byId[item.frontEndId][0], ag: byId[item.frontEndId][1], src: '馬會 CSV' };
     }
     if (Array.isArray(recentResults)) {
-      const hit = recentResults.find((ev) => teamMatch(ev.home, item.homeEn, item.home) && teamMatch(ev.away, item.awayEn, item.away));
+      const hit = recentResults.find((ev) =>
+        (ev.frontEndId && ev.frontEndId === item.frontEndId) ||
+        (teamMatch(ev.home, item.homeEn, item.home) && teamMatch(ev.away, item.awayEn, item.away))
+      );
       if (hit) {
-        if (item.marketType === 'FHA') {
+        if (isHt) {
           if (hit.htH != null && hit.htA != null) return { hg: hit.htH, ag: hit.htA, src: '雲端半場賽果' };
         } else {
           return { hg: hit.hg, ag: hit.ag, src: '雲端完場賽果' };
@@ -332,7 +370,7 @@ window.BoshenExpert = (function () {
           if (!sc) continue;
           const res = S.evaluateLegResult(leg, sc.hg, sc.ag);
           leg.status = 'SETTLED';
-          leg.scoreStr = `${sc.hg}-${sc.ag}${leg.marketType === 'FHA' ? '半場' : ''}`;
+          leg.scoreStr = `${sc.hg}-${sc.ag}${(leg.marketType === 'FHA' || leg.marketType === 'FHL') ? '半場' : ''}`;
           leg.factor = res.factor; leg.resultCode = res.code; leg.resultLabel = res.label; leg.settledBy = sc.src;
           lastSrc = sc.src; changed = true;
         }
@@ -346,7 +384,7 @@ window.BoshenExpert = (function () {
       const payout = +(b.stake * res.factor).toFixed(2);
       const profit = +(payout - b.stake).toFixed(2);
       b.status = 'SETTLED';
-      b.scoreStr = `${sc.hg}-${sc.ag}${b.marketType === 'FHA' ? '半場' : ''}`;
+      b.scoreStr = `${sc.hg}-${sc.ag}${(b.marketType === 'FHA' || b.marketType === 'FHL') ? '半場' : ''}`;
       b.payout = payout;
       b.profit = profit;
       b.resultCode = res.code;
@@ -555,14 +593,20 @@ window.BoshenExpert = (function () {
 
   const LEAGUE_TO_ESPN = {
     '歐洲聯賽冠軍盃': 'uefa.champions', '歐霸盃': 'uefa.europa', '歐洲協會聯賽': 'uefa.europa.conf',
+    '世界盃歐洲區外圍賽': 'fifa.worldq.uefa', '歐洲國家盃外圍賽': 'fifa.worldq.uefa',
     '英格蘭超級聯賽': 'eng.1', '英格蘭冠軍聯賽': 'eng.2', '英格蘭甲組聯賽': 'eng.3', '英格蘭乙組聯賽': 'eng.4',
-    '英格蘭足總盃': 'eng.fa', '英格蘭聯賽盃': 'eng.league_cup',
-    '西班牙甲組聯賽': 'esp.1', '西班牙乙組聯賽': 'esp.2', '德國甲組聯賽': 'ger.1', '德國乙組聯賽': 'ger.2',
-    '意大利甲組聯賽': 'ita.1', '意大利乙組聯賽': 'ita.2', '法國甲組聯賽': 'fra.1', '法國乙組聯賽': 'fra.2',
+    '英格蘭足總盃': 'eng.fa', '英格蘭聯賽盃': 'eng.league_cup', '英格蘭聯賽錦標': 'eng.trophy', '英格蘭錦標賽': 'eng.trophy',
+    '西班牙甲組聯賽': 'esp.1', '西班牙乙組聯賽': 'esp.2', '西班牙盃': 'esp.copa_del_rey',
+    '德國甲組聯賽': 'ger.1', '德國乙組聯賽': 'ger.2', '德國盃': 'ger.dfb_pokal',
+    '意大利甲組聯賽': 'ita.1', '意大利乙組聯賽': 'ita.2', '意大利盃': 'ita.coppa_italia',
+    '法國甲組聯賽': 'fra.1', '法國乙組聯賽': 'fra.2', '法國盃': 'fra.coupe_de_france',
     '荷蘭甲組聯賽': 'ned.1', '葡萄牙超級聯賽': 'por.1', '土耳其超級聯賽': 'tur.1', '蘇格蘭超級聯賽': 'sco.1',
     '挪威超級聯賽': 'nor.1', '瑞典超級聯賽': 'swe.1', '丹麥超級聯賽': 'den.1', '比利時甲組聯賽': 'bel.1',
-    '奧地利甲組聯賽': 'aut.1', '瑞士超級聯賽': 'sui.1', '日本職業聯賽': 'jpn.1', '澳洲職業聯賽': 'aus.1',
-    '美國職業聯賽': 'usa.1', '沙特職業聯賽': 'ksa.1', '亞冠精英盃': 'afc.champions',
+    '奧地利甲組聯賽': 'aut.1', '瑞士超級聯賽': 'sui.1', '希臘超級聯賽': 'gre.1', '捷克甲組聯賽': 'cze.1', '羅馬尼亞甲組聯賽': 'rou.1',
+    '日本職業聯賽': 'jpn.1', '中國超級聯賽': 'chn.1', '澳洲職業聯賽': 'aus.1', '沙特職業聯賽': 'ksa.1',
+    '亞冠精英盃': 'afc.champions', '亞洲聯賽冠軍盃': 'afc.champions',
+    '美國職業聯賽': 'usa.1', '墨西哥超級聯賽': 'mex.1', '巴西甲組聯賽': 'bra.1', '阿根廷甲組聯賽': 'arg.1',
+    '南美自由盃': 'conmebol.libertadores', '中北美洲冠軍盃': 'concacaf.champions',
   };
 
   function parseKickoffMs(ko) {
@@ -642,17 +686,23 @@ window.BoshenExpert = (function () {
     const ledger = loadLedger();
     const st = ledger.strategy;
     if (profileKey === 'CONSERVATIVE') {
-      st.minEv = 3.2; st.minProb = 46; st.maxOdds = 2.8; st.kellyScale = 0.75;
-      st.parlayMinEv = 6.5; st.parlayMinHitProb = 30; st.parlayScale = 0.7;
+      st.minEv = 2.8; st.minProb = 44; st.maxOdds = 3.0; st.kellyScale = 0.75;
+      st.parlayMinEv = 5.5; st.parlayMinHitProb = 28; st.parlayScale = 0.75;
+      st.dailyCapPct = 18; st.maxPending = 8; st.maxPendingParlays = 2;
+      st.maxSinglesPerCycle = 1; st.maxParlaysPerCycle = 1;
       st.modeLabel = '🛡️ 保守穩健模式';
     } else if (profileKey === 'AGGRESSIVE') {
-      st.minEv = 2.0; st.minProb = 38; st.maxOdds = 4.0; st.kellyScale = 1.25;
-      st.parlayMinEv = 4.2; st.parlayMinHitProb = 22; st.parlayScale = 1.2;
-      st.modeLabel = '🚀 進取滾雪球模式';
+      st.minEv = 1.0; st.minProb = 35; st.maxOdds = 4.3; st.kellyScale = 1.25;
+      st.parlayMinEv = 2.8; st.parlayMinHitProb = 20; st.parlayScale = 1.2;
+      st.dailyCapPct = 35; st.maxPending = 16; st.maxPendingParlays = 5;
+      st.maxSinglesPerCycle = 4; st.maxParlaysPerCycle = 3;
+      st.modeLabel = '🚀 高頻進取模式';
     } else {
-      st.minEv = 2.5; st.minProb = 40; st.maxOdds = 3.6; st.kellyScale = 1.0;
-      st.parlayMinEv = 5.0; st.parlayMinHitProb = 25; st.parlayScale = 1.0;
-      st.modeLabel = '⚖️ 穩健平衡模式';
+      st.minEv = 1.8; st.minProb = 38; st.maxOdds = 3.8; st.kellyScale = 1.0;
+      st.parlayMinEv = 3.8; st.parlayMinHitProb = 22; st.parlayScale = 1.0;
+      st.dailyCapPct = 25; st.maxPending = 12; st.maxPendingParlays = 4;
+      st.maxSinglesPerCycle = 3; st.maxParlaysPerCycle = 2;
+      st.modeLabel = '⚖️ 積極平衡模式';
     }
     st.profileKey = profileKey;
     ledger.updatedAt = nowTs();
@@ -671,6 +721,8 @@ window.BoshenExpert = (function () {
       if (mt === 'HAD') return side === 'H' ? f(r.HAD_H) : (side === 'D' ? f(r.HAD_D) : f(r.HAD_A));
       if (mt === 'HDC') return side === 'H' ? f(r.HDC_H) : f(r.HDC_A);
       if (mt === 'HIL') return side === 'OVER' ? f(r.HIL_High) : f(r.HIL_Low);
+      if (mt === 'FHA') return side === 'H' ? f(r.FHA_H) : (side === 'D' ? f(r.FHA_D) : f(r.FHA_A));
+      if (mt === 'FHL') return side === 'OVER' ? f(r.FHL_High) : f(r.FHL_Low);
       if (mt === 'HHA') return side === 'H' ? f(r.HHA_H) : (side === 'D' ? f(r.HHA_D) : f(r.HHA_A));
       if (mt === 'HLH') return side === 'OVER' ? f(r.HLH_High) : f(r.HLH_Low);
       if (mt === 'HLA') return side === 'OVER' ? f(r.HLA_High) : f(r.HLA_Low);
@@ -736,13 +788,18 @@ window.BoshenExpert = (function () {
 
     const singlePicks = [];
     const parlayPool = [];
+    const SETTLEABLE = new Set(['HAD', 'HDC', 'HIL', 'FHA', 'FHL', 'HHA', 'HLH', 'HLA']);
     for (const m of (matches || [])) {
       if (existingIds.has(m.id) || avoidLeagues.has(m.tournament)) continue;
       // Strict future-kickoff guard: never bet on matches already kicked off or within 15 mins!
       const koMs = parseKickoffMs(m.kickoff);
       if (isFinite(koMs) && koMs < nowMs + 15 * 60000) continue;
-      const pool = (m.allCandidates || m.candidates || []).filter((c) => c && c.eligible !== false);
-      let bestS = null, bestSSc = -1e9;
+      const pool = (m.allCandidates || m.candidates || []).filter((c) => c && SETTLEABLE.has(c.marketType) && c.eligible !== false);
+      const intel = m.intel || {};
+      const intl = intel.intlOdds || null;
+      const l5 = intel.lastFive || null;
+      const riskFlags = intel.riskFlags || [];
+      let bestS = null, bestSSc = -1e9, bestSNote = '';
       let bestP = null, bestPSc = -1e9;
       for (const c of pool) {
         // Steam Trap Filter: skip bets where sharp money is heavily moving against our side
@@ -752,18 +809,35 @@ window.BoshenExpert = (function () {
           if (c.side === 'A' && (m.deltaA || 0) <= -2.0) continue;
           if ((c.side === 'H' && (m.deltaH || 0) >= 1.2) || (c.side === 'A' && (m.deltaA || 0) >= 1.2)) steamBoost = 1.12;
         }
+        // v4.0 Global Sharp Odds & Form Intel Confirmation
+        let intlBoost = 1.0;
+        const noteBits = [];
+        if (intl) {
+          let ip = null;
+          if (c.marketType === 'HAD') ip = c.side === 'H' ? intl.pH : (c.side === 'D' ? intl.pD : intl.pA);
+          else if (c.marketType === 'HIL' && intl.ouLine != null && Math.abs(intl.ouLine - c.line) < 0.05) ip = c.side === 'OVER' ? intl.pOver : intl.pUnder;
+          if (ip && ip * c.odds >= 1.015) {
+            intlBoost = 1.15;
+            noteBits.push(`🌍 ${intl.provider || '國際莊'}印證`);
+          }
+        }
+        if (l5 && l5.homeStr && l5.awayStr) noteBits.push(`近5場 ${l5.homeStr} vs ${l5.awayStr}`);
+        if (riskFlags.length) {
+          if (intlBoost === 1.0) intlBoost *= 0.94;
+          noteBits.push(`⚠️ 情報(${riskFlags.slice(0, 2).join(',')})`);
+        }
         const wM = Number(mw[c.marketType] || 1.0);
         const vigBonus = Math.max(0, (13 - (c.marketVig || 10)) * 0.12);
         const uncFactor = 1 - 0.25 * Number(m.uncertainty || 0);
-        const sc = (c.ev * Math.sqrt(c.prob / 100) + vigBonus) * wM * steamBoost * uncFactor;
-        if (c.odds >= 1.40 && c.odds <= Number(strat.maxOdds || 3.6) && c.prob >= Number(strat.minProb || 40) && c.ev >= Number(strat.minEv || 2.5) && c.ev <= 16.0) {
-          if (sc > bestSSc) { bestSSc = sc; bestS = c; }
+        const sc = (c.ev * Math.sqrt(c.prob / 100) + vigBonus) * wM * steamBoost * intlBoost * uncFactor;
+        if (c.odds >= 1.38 && c.odds <= Number(strat.maxOdds || 3.8) && c.prob >= Number(strat.minProb || 38) && c.ev >= Number(strat.minEv || 1.8) && c.ev <= 16.0) {
+          if (sc > bestSSc) { bestSSc = sc; bestS = c; bestSNote = noteBits.join(' · '); }
         }
-        if (c.odds >= 1.40 && c.odds <= Math.min(3.20, Number(strat.maxOdds || 3.6)) && c.prob >= 44 && c.ev >= Math.max(2.0, Number(strat.minEv || 2.5) - 0.3) && c.ev <= 16.0 && (m.consensus || 60) >= 55) {
+        if (c.odds >= 1.38 && c.odds <= Math.min(3.40, Number(strat.maxOdds || 3.8)) && c.prob >= 42 && c.ev >= Math.max(1.4, Number(strat.minEv || 1.8) - 0.3) && c.ev <= 16.0 && (m.consensus || 60) >= 52) {
           if (sc > bestPSc) { bestPSc = sc; bestP = c; }
         }
       }
-      if (bestS) singlePicks.push({ sc: bestSSc, m, c: bestS });
+      if (bestS) singlePicks.push({ sc: bestSSc, m, c: bestS, intelNote: bestSNote });
       if (bestP) parlayPool.push({ sc: bestPSc, m, c: bestP });
     }
 
@@ -772,10 +846,13 @@ window.BoshenExpert = (function () {
 
     let placedSingles = 0, placedParlays = 0;
     const pickedSingleIds = new Set();
+    const maxPending = Number(strat.maxPending || 12);
+    const maxSinglesCycle = Number(strat.maxSinglesPerCycle || 3);
 
-    // Track A: Top Single
-    for (const { m, c } of singlePicks.slice(0, 1)) {
-      if (pending.length + placedSingles >= Number(strat.maxPending || 6)) break;
+    // Track A: Top Singles (up to maxSinglesCycle per run)
+    let sIdx = 0;
+    for (const { m, c, intelNote } of singlePicks.slice(0, maxSinglesCycle)) {
+      if (pending.length + placedSingles >= maxPending) break;
       const minReq = c.marketType === 'HDC' ? HDC_MIN : 10;
       const kPct = Math.min(4.0, Math.max(0.8, Number(c.kelly || 1.0) * Number(strat.kellyScale || 1.0)));
       let stake = Math.max(minReq, Math.round(((equity * kPct) / 100) / 10) * 10);
@@ -784,8 +861,9 @@ window.BoshenExpert = (function () {
         if (minReq <= ledger.cash && minReq <= remCap) stake = minReq;
         else continue;
       }
+      sIdx++;
       ledger.bets.unshift({
-        betId: 'EXP_' + Date.now() + '_S',
+        betId: 'EXP_' + Date.now() + '_S' + sIdx,
         betType: 'SINGLE',
         placedAt: nowTs(),
         frontEndId: m.id, tournament: m.tournament, kickoff: m.kickoff,
@@ -794,7 +872,8 @@ window.BoshenExpert = (function () {
         marketType: c.marketType, side: c.side, line: Number(c.line || 0),
         sel: c.sel, odds: Number(c.odds), prob: Number(c.prob), ev: Number(c.ev), vig: Number(c.marketVig || 10),
         stake,
-        reason: `【單注重心·8模型 ${m.agree}/8】勝率 ${c.prob}% · EV +${c.ev}% · 抽水 ${c.marketVig || 10}%`,
+        intelNote: intelNote || '',
+        reason: `【單注重心·8模型 ${m.agree}/8】勝率 ${c.prob}% · EV +${c.ev}% · 抽水 ${c.marketVig || 10}%` + (intelNote ? ` · ${intelNote}` : ''),
         status: 'PENDING', resultCode: null, resultLabel: '待開賽 / 進行中',
         scoreStr: null, payout: 0, profit: 0, settledBy: null, settledAt: null, reflection: null,
       });
@@ -804,24 +883,30 @@ window.BoshenExpert = (function () {
       placedSingles++;
     }
 
-    // Track B: Anti-Overlap Dynamic Multi-Parlay (exclude matches already picked for Single!)
+    // Track B: Anti-Overlap Dynamic Multi-Parlays (up to maxParlaysCycle per run)
     const parlayPoolClean = parlayPool.filter((x) => !pickedSingleIds.has(x.m.id));
-    const pendParlays = ledger.bets.filter((b) => b.status === 'PENDING' && b.betType === 'PARLAY').length;
-    if (pendParlays < Number(strat.maxPendingParlays || 2) && (pending.length + placedSingles) < Number(strat.maxPending || 6)) {
-      const pOpt = evalBestParlay(parlayPoolClean, strat, equity, ledger.cash, dailyCap - todayStake);
-      if (pOpt) {
-        ledger.bets.unshift({
-          betId: 'EXPP_' + Date.now(),
-          betType: 'PARLAY',
-          placedAt: nowTs(),
-          ...pOpt,
-          reason: `【多串滾雪球·${pOpt.formulaLabel}】${pOpt.legs.length}場獨立+EV合體，滾雪球 EV +${pOpt.snowballEvPct}% · 有派彩率 ${pOpt.hitAnyProbPct}%`,
-          status: 'PENDING', resultCode: null, resultLabel: `過關進行中 (0/${pOpt.legs.length})`,
-          payout: 0, profit: 0, settledBy: null, settledAt: null, reflection: null,
-        });
-        ledger.cash = +(ledger.cash - pOpt.stake).toFixed(2);
-        placedParlays++;
-      }
+    const maxParlaysCycle = Number(strat.maxParlaysPerCycle || 2);
+    const usedParlayFids = new Set();
+    for (let pIdx = 0; pIdx < maxParlaysCycle; pIdx++) {
+      const pendParlays = ledger.bets.filter((b) => b.status === 'PENDING' && b.betType === 'PARLAY').length;
+      if (pendParlays >= Number(strat.maxPendingParlays || 4) || (pending.length + placedSingles + placedParlays) >= maxPending) break;
+      const subPool = parlayPoolClean.filter((x) => !usedParlayFids.has(x.m.id));
+      if (subPool.length < 2) break;
+      const pOpt = evalBestParlay(subPool, strat, equity, ledger.cash, dailyCap - todayStake);
+      if (!pOpt) break;
+      ledger.bets.unshift({
+        betId: 'EXPP_' + Date.now() + '_' + (pIdx + 1),
+        betType: 'PARLAY',
+        placedAt: nowTs(),
+        ...pOpt,
+        reason: `【多串滾雪球·${pOpt.formulaLabel}】${pOpt.legs.length}場獨立+EV合體，滾雪球 EV +${pOpt.snowballEvPct}% · 有派彩率 ${pOpt.hitAnyProbPct}%`,
+        status: 'PENDING', resultCode: null, resultLabel: `過關進行中 (0/${pOpt.legs.length})`,
+        payout: 0, profit: 0, settledBy: null, settledAt: null, reflection: null,
+      });
+      ledger.cash = +(ledger.cash - pOpt.stake).toFixed(2);
+      todayStake += pOpt.stake;
+      pOpt.legs.forEach((l) => usedParlayFids.add(l.frontEndId));
+      placedParlays++;
     }
 
     const totalPlaced = placedSingles + placedParlays;
@@ -833,15 +918,47 @@ window.BoshenExpert = (function () {
         at: nowTs(),
         type: 'BET',
         title: `🎯 專家巡盤出擊 · ${modeDesc}`,
-        detail: `經 6 大量化模型掃描，按【${strat.modeLabel}】決定出擊：${modeDesc}。`,
+        detail: `經 8 大量化模型＋全球情報雷達掃描，按【${strat.modeLabel}】決定出擊：${modeDesc}。`,
       });
       ledger.lessons = ledger.lessons.slice(0, 30);
     }
 
-    ledger.bets = ledger.bets.slice(0, 120);
+    ledger.bets = ledger.bets.slice(0, 180);
     ledger.updatedAt = nowTs();
     saveLedger(ledger);
     return { ledger, settledCount: settledNow.length, placedCount: totalPlaced, placedSingles, placedParlays };
+  }
+
+  // v4.0 On-demand live ESPN intel search for top upcoming matches before running Expert cycle
+  async function fetchLiveIntelForTopMatches(matches, maxCount = 6) {
+    const nowMs = Date.now();
+    const targets = (matches || [])
+      .filter((m) => {
+        if (m.intel && m.intel.intlOdds) return false;
+        const koMs = parseKickoffMs(m.kickoff);
+        return !isFinite(koMs) || koMs > nowMs + 15 * 60000;
+      })
+      .sort((a, b) => (b.bestBet ? b.bestBet.ev : -99) - (a.bestBet ? a.bestBet.ev : -99))
+      .slice(0, maxCount);
+
+    let enriched = 0;
+    await Promise.all(targets.map(async (m) => {
+      try {
+        const res = await E.fetchMatchInjuryIntel(m);
+        if (res && res.ok && res.found) {
+          m.intel = {
+            frontEndId: m.id,
+            lastFive: res.lastFive || null,
+            intlOdds: res.intlOdds || null,
+            injuries: res.injuries || [],
+            news: res.headlines || [],
+            riskFlags: (res.injuries && res.injuries.length) ? ['injury_list'] : [],
+          };
+          enriched++;
+        }
+      } catch (_) {}
+    }));
+    return enriched;
   }
 
   function manualSettleExpertBet(betId, hg, ag, legIdx = null) {
@@ -933,7 +1050,7 @@ window.BoshenExpert = (function () {
   }
 
   return {
-    loadLedger, saveLedger, hydrateFromCloud, resetLedger, setRiskProfile,
-    getStats, autoSettleOnly, runAutoCycle, manualSettleExpertBet, generateAiDebrief,
+    loadLedger, saveLedger, hydrateFromCloud, resetLedger, setCustomBankroll, setRiskProfile,
+    getStats, autoSettleOnly, runAutoCycle, fetchLiveIntelForTopMatches, manualSettleExpertBet, generateAiDebrief,
   };
 })();

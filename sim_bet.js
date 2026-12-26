@@ -22,26 +22,35 @@ window.HKJCSimBet = (function () {
     '英格蘭甲組聯賽': 'eng.3',
     '英格蘭乙組聯賽': 'eng.4',
     '英格蘭聯賽錦標': 'eng.trophy',
+    '英格蘭錦標賽': 'eng.trophy',
     '英格蘭足總盃': 'eng.fa',
     '英格蘭聯賽盃': 'eng.league_cup',
     '西班牙甲組聯賽': 'esp.1',
     '西班牙乙組聯賽': 'esp.2',
+    '西班牙盃': 'esp.copa_del_rey',
     '女子西班牙甲組聯賽': 'esp.w.1',
     '德國甲組聯賽': 'ger.1',
     '德國乙組聯賽': 'ger.2',
+    '德國盃': 'ger.dfb_pokal',
     '意大利甲組聯賽': 'ita.1',
     '意大利乙組聯賽': 'ita.2',
+    '意大利盃': 'ita.coppa_italia',
     '法國甲組聯賽': 'fra.1',
     '法國乙組聯賽': 'fra.2',
+    '法國盃': 'fra.coupe_de_france',
     '荷蘭甲組聯賽': 'ned.1',
     '荷蘭乙組聯賽': 'ned.2',
     '葡萄牙超級聯賽': 'por.1',
     '土耳其超級聯賽': 'tur.1',
+    '希臘超級聯賽': 'gre.1',
+    '捷克甲組聯賽': 'cze.1',
+    '羅馬尼亞甲組聯賽': 'rou.1',
     '亞冠精英盃': 'afc.champions',
+    '亞洲聯賽冠軍盃': 'afc.champions',
     '日本職業聯賽': 'jpn.1',
     '日本天皇盃': 'jpn.1',
+    '中國超級聯賽': 'chn.1',
     '澳洲職業聯賽': 'aus.1',
-    '埃及超級聯賽': 'egy.1',
     '蘇格蘭超級聯賽': 'sco.1',
     '挪威超級聯賽': 'nor.1',
     '瑞典超級聯賽': 'swe.1',
@@ -51,7 +60,13 @@ window.HKJCSimBet = (function () {
     '瑞士超級聯賽': 'sui.1',
     '沙特職業聯賽': 'ksa.1',
     '美國職業聯賽': 'usa.1',
-    '南韓職業聯賽': 'kor.1',
+    '墨西哥超級聯賽': 'mex.1',
+    '巴西甲組聯賽': 'bra.1',
+    '阿根廷甲組聯賽': 'arg.1',
+    '南美自由盃': 'conmebol.libertadores',
+    '中北美洲冠軍盃': 'concacaf.champions',
+    '世界盃歐洲區外圍賽': 'fifa.worldq.uefa',
+    '歐洲國家盃外圍賽': 'fifa.worldq.uefa',
   };
 
   // Standard HKJC All-Up Formulas (code -> combination sizes k[])
@@ -291,7 +306,7 @@ window.HKJCSimBet = (function () {
     if (stake % 10 !== 0) throw new Error('投注額必須為 HK$10 的倍數');
     if (stake > st.cash + 1e-6) throw new Error(`可用餘額不足（現有 HK$${st.cash.toFixed(0)}）`);
 
-    const mNames = { HAD: '主客和', HDC: '讓球盤', HIL: '入球大細', FHA: '半場', CHL: '角球', HHA: '讓球主客和', HLH: '主隊入球', HLA: '客隊入球' };
+    const mNames = { HAD: '主客和', HDC: '讓球盤', HIL: '入球大細', FHA: '半場', FHL: '半場大細', CHL: '角球', HHA: '讓球主客和', HLH: '主隊入球', HLA: '客隊入球', FTS: '第一隊入球' };
     const sel = String(opts.sel || '').trim() || `${mNames[marketType] || marketType} ${side}${line ? ' ' + line : ''}`;
     const bet = {
       betId: 'MAN_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
@@ -465,10 +480,25 @@ window.HKJCSimBet = (function () {
       const diff = (hg + Number(leg.line || 0)) - ag;
       const won = (leg.side === 'H' && diff > 1e-5) || (leg.side === 'D' && Math.abs(diff) <= 1e-5) || (leg.side === 'A' && diff < -1e-5);
       if (won) { factor = odds; code = 'WIN'; label = '全贏'; }
-    } else if (leg.marketType === 'HIL' || leg.marketType === 'CHL' || leg.marketType === 'HLH' || leg.marketType === 'HLA') {
+    } else if (leg.marketType === 'HIL' || leg.marketType === 'FHL' || leg.marketType === 'CHL' || leg.marketType === 'HLH' || leg.marketType === 'HLA') {
       const tot = leg.marketType === 'HLH' ? hg : (leg.marketType === 'HLA' ? ag : (hg + ag));
       const line = Number(leg.line);
-      if (Math.abs(tot - line) < 1e-5) {
+      const frac = Math.abs(line * 4) % 2;
+      if (Math.abs(frac - 1) < 1e-3) {
+        // Quarter-line Over/Under (e.g. FHL 1.0/1.5 = 1.25)
+        const subLines = [line - 0.25, line + 0.25];
+        let fSum = 0;
+        for (const sl of subLines) {
+          if (Math.abs(tot - sl) < 1e-5) fSum += 0.5 * 1.0;
+          else if ((leg.side === 'OVER' && tot > sl) || (leg.side === 'UNDER' && tot < sl)) fSum += 0.5 * odds;
+        }
+        factor = fSum;
+        if (Math.abs(factor - odds) < 1e-4) { code = 'WIN'; label = '全贏'; }
+        else if (factor > 1.0001) { code = 'HALF_WIN'; label = '贏半'; }
+        else if (Math.abs(factor - 1.0) < 1e-4) { code = 'PUSH'; label = '走盤'; }
+        else if (factor > 0.0001) { code = 'HALF_LOSS'; label = '輸半'; }
+        else { code = 'LOSS'; label = '全輸'; }
+      } else if (Math.abs(tot - line) < 1e-5) {
         factor = 1.0; code = 'PUSH'; label = '走盤退本';
       } else if ((leg.side === 'OVER' && tot > line) || (leg.side === 'UNDER' && tot < line)) {
         factor = odds; code = 'WIN'; label = '全贏';
@@ -673,7 +703,7 @@ window.HKJCSimBet = (function () {
         if (bet.status !== 'PENDING') continue;
         const target = leg || bet;
         if (leg && leg.status !== 'PENDING') continue;
-        if (target.marketType === 'FHA') continue; // Half-time requires HT score
+        if (target.marketType === 'FHA' || target.marketType === 'FHL') continue; // Half-time requires HT score
         const rec = byId[target.frontEndId] || byTeams[target.home + '|' + target.away];
         if (!rec) continue;
         const vals = target.marketType === 'CHL' ? rec.cr : rec.sc;
@@ -704,12 +734,12 @@ window.HKJCSimBet = (function () {
           (teamMatch(ev.home, target.homeEn, target.home) && teamMatch(ev.away, target.awayEn, target.away))
         );
         if (!hit) continue;
-        const isFha = target.marketType === 'FHA';
+        const isHt = target.marketType === 'FHA' || target.marketType === 'FHL';
         const isChl = target.marketType === 'CHL';
-        const gH = isFha ? hit.htH : (isChl ? hit.hc : hit.hg);
-        const gA = isFha ? hit.htA : (isChl ? hit.ac : hit.ag);
+        const gH = isHt ? hit.htH : (isChl ? hit.hc : hit.hg);
+        const gA = isHt ? hit.htA : (isChl ? hit.ac : hit.ag);
         if (gH == null || gA == null || !isFinite(gH) || !isFinite(gA)) continue;
-        const suffix = isFha ? '半場' : (isChl ? '角球' : '');
+        const suffix = isHt ? '半場' : (isChl ? '角球' : '');
         if (leg) {
           const res = evaluateLegResult(leg, gH, gA);
           leg.status = 'SETTLED'; leg.scoreStr = `${gH}-${gA}${suffix}`;
@@ -726,7 +756,7 @@ window.HKJCSimBet = (function () {
     // Step 2: Live ESPN Scoreboard lookup for remaining pending 90m goal/result items
     const stillItems = collectPendingMatchItems(st).filter(({ bet, leg }) => {
       const mt = (leg || bet).marketType;
-      return mt !== 'FHA' && mt !== 'CHL';
+      return mt !== 'FHA' && mt !== 'FHL' && mt !== 'CHL';
     });
     if (stillItems.length) {
       const queries = new Map();
@@ -826,12 +856,12 @@ window.HKJCSimBet = (function () {
   }
 
   /**
-   * Daily Focus Ticket Optimizer ("今日重心推薦"):
+   * v4.0 Daily Focus Ticket Optimizer ("今日重心推薦"):
    * Dynamically recommends:
-   *  - Track A: Best Single Ticket (if any match meets strict EV >= +2.5%, prob >= 38%, consensus >= 60%)
-   *  - Track B: Best Multi-Parlay (All-Up) Ticket evaluated across 2..4 legs & HKJC formulas
-   *             using HKJC vig structure + exact 2^n Snowball EV + Kelly log-growth + hit probability.
-   *             NEVER forces a parlay if <2 independent +EV legs qualify (explicitly returns available=false).
+   *  - Track A: Up to Top-5 categorized Single Tickets (strict +EV picks first, topped up with clearly-tagged
+   *             Low-Vig Reference picks when strict +EV count < 5 so users always have rich actionable options).
+   *  - Track B: Up to 4 Tiered Multi-Parlay Packages (🛡️穩健2串1 / ⚖️防斷關3串4 / 🚀高回報3串1或4串1 / 🔥混合精選過關)
+   *             using exact 2^n Snowball EV + Kelly log-growth + hit probability across 9 settleable HKJC markets.
    */
   function recommendDailyBestTickets(matches, state) {
     const st = state || loadState();
@@ -844,263 +874,316 @@ window.HKJCSimBet = (function () {
       ? +(preMatches.reduce((a, m) => a + (m.hadVig || 13), 0) / preMatches.length).toFixed(1)
       : 13.0;
 
-    // Collect best single candidate & best parlay-eligible leg per match (max 1 leg per match!)
-    const singlePool = [];
-    const parlayPool = [];
+    const SETTLEABLE = new Set(['HAD', 'HDC', 'HIL', 'FHA', 'FHL', 'CHL', 'HHA', 'HLH', 'HLA']);
+    const singleStrictPool = [];
+    const singleRefPool = [];
+    const parlayStrictPool = [];
+    const parlayRefPool = [];
 
     for (const m of preMatches) {
-      const cands = (m.candidates || []).filter((c) => c && c.eligible !== false && isFinite(c.ev) && isFinite(c.odds) && c.odds >= 1.35 && c.odds <= 4.50 && c.ev <= 18.0);
-      if (!cands.length) continue;
+      const rawCands = (m.allCandidates && m.allCandidates.length ? m.allCandidates : (m.candidates || []))
+        .filter((c) => c && SETTLEABLE.has(c.marketType) && c.eligible !== false && isFinite(c.ev) && isFinite(c.odds) && c.odds >= 1.35 && c.odds <= 4.40 && c.ev <= 18.0);
+      if (!rawCands.length) continue;
 
-      // Best single candidate in this match
+      const intl = m.intel && m.intel.intlOdds;
       let bestS = null, bestSScore = -1e9;
+      let bestRefS = null, bestRefSScore = -1e9;
       let bestP = null, bestPScore = -1e9;
+      let bestRefP = null, bestRefPScore = -1e9;
 
-      for (const c of cands) {
+      for (const c of rawCands) {
         const vig = Number(c.marketVig || (c.marketType === 'HDC' ? m.hdcVig : c.marketType === 'HIL' ? m.hilVig : m.hadVig) || 10);
-        const vigEff = 1 + Math.max(0, (13.5 - vig) * 0.018);
+        const vigEff = 1 + Math.max(0, (13.5 - vig) * 0.02);
         const consFactor = Math.max(0.5, (m.consensus || 60) / 100);
+        let intlConfirmed = false;
+        if (intl && c.marketType === 'HAD') {
+          const ip = c.side === 'H' ? intl.pH : (c.side === 'D' ? intl.pD : intl.pA);
+          if (ip && ip * c.odds >= 1.015) intlConfirmed = true;
+        } else if (intl && c.marketType === 'HIL' && intl.ouLine != null && Math.abs(intl.ouLine - c.line) < 0.05) {
+          const ip = c.side === 'OVER' ? intl.pOver : intl.pUnder;
+          if (ip && ip * c.odds >= 1.015) intlConfirmed = true;
+        }
+        const intlMult = intlConfirmed ? 1.12 : 1.0;
 
-        if (c.ev >= 2.5 && c.ev <= 18.0 && c.edge >= 1.5 && c.prob >= 38 && c.odds <= 4.20 && (m.consensus || 0) >= 60) {
-          const score = c.ev * Math.sqrt(c.prob / 100) * consFactor * vigEff;
+        // Strict +EV Single (lowered slightly to EV >= +1.5%, prob >= 36% for richer coverage)
+        if (c.ev >= 1.5 && c.ev <= 18.0 && c.prob >= 36 && c.odds <= 4.30 && (m.consensus || 0) >= 58) {
+          const score = c.ev * Math.sqrt(c.prob / 100) * consFactor * vigEff * intlMult;
           if (score > bestSScore) {
             bestSScore = score;
-            bestS = { match: m, cand: c, vig, vigSaved: +(Math.max(0, (m.hadVig || avgHadVig) - vig)).toFixed(1), score };
+            bestS = { match: m, cand: c, vig, vigSaved: +(Math.max(0, (m.hadVig || avgHadVig) - vig)).toFixed(1), score, isStrictEv: true, intlConfirmed };
+          }
+        }
+        // Reference Low-Vig Pick (for days with few strict +EV lines)
+        if (c.ev >= -1.8 && c.prob >= 44 && c.odds >= 1.40 && c.odds <= 3.50) {
+          const score = (c.ev + 5.0) * Math.sqrt(c.prob / 100) * consFactor * vigEff * intlMult;
+          if (score > bestRefSScore) {
+            bestRefSScore = score;
+            bestRefS = { match: m, cand: c, vig, vigSaved: +(Math.max(0, (m.hadVig || avgHadVig) - vig)).toFixed(1), score, isStrictEv: false, intlConfirmed };
           }
         }
 
-        if (c.ev >= 2.0 && c.ev <= 18.0 && c.edge >= 1.2 && c.prob >= 42 && c.odds >= 1.40 && c.odds <= 3.60 && (m.consensus || 0) >= 60) {
-          const score = c.ev * Math.sqrt(c.prob / 100) * consFactor * vigEff;
+        // Strict +EV Parlay Leg
+        if (c.ev >= 1.2 && c.ev <= 18.0 && c.prob >= 40 && c.odds >= 1.38 && c.odds <= 3.60 && (m.consensus || 0) >= 58) {
+          const score = c.ev * Math.sqrt(c.prob / 100) * consFactor * vigEff * intlMult;
           if (score > bestPScore) {
             bestPScore = score;
-            bestP = { match: m, cand: c, vig, vigSaved: +(Math.max(0, (m.hadVig || avgHadVig) - vig)).toFixed(1), score };
+            bestP = { match: m, cand: c, vig, vigSaved: +(Math.max(0, (m.hadVig || avgHadVig) - vig)).toFixed(1), score, isStrictEv: true, intlConfirmed };
+          }
+        }
+        // Reference Low-Vig Parlay Leg
+        if (c.ev >= -1.5 && c.prob >= 48 && c.odds >= 1.42 && c.odds <= 2.90) {
+          const score = (c.ev + 5.0) * Math.sqrt(c.prob / 100) * consFactor * vigEff * intlMult;
+          if (score > bestRefPScore) {
+            bestRefPScore = score;
+            bestRefP = { match: m, cand: c, vig, vigSaved: +(Math.max(0, (m.hadVig || avgHadVig) - vig)).toFixed(1), score, isStrictEv: false, intlConfirmed };
           }
         }
       }
 
-      if (bestS) singlePool.push(bestS);
-      if (bestP) parlayPool.push(bestP);
+      if (bestS) singleStrictPool.push(bestS);
+      else if (bestRefS) singleRefPool.push(bestRefS);
+      if (bestP) parlayStrictPool.push(bestP);
+      else if (bestRefP) parlayRefPool.push(bestRefP);
     }
 
-    singlePool.sort((a, b) => b.score - a.score);
-    parlayPool.sort((a, b) => b.score - a.score);
+    singleStrictPool.sort((a, b) => b.score - a.score);
+    singleRefPool.sort((a, b) => b.score - a.score);
+    parlayStrictPool.sort((a, b) => b.score - a.score);
+    parlayRefPool.sort((a, b) => b.score - a.score);
 
-    // ---- Track A: Best Single Ticket ----
-    let single;
-    if (singlePool.length > 0) {
-      const top = singlePool[0];
-      const m = top.match, c = top.cand;
+    // ---- Track A: Top-5 Categorized Single Tickets ----
+    const roleLabels = ['👑 頭號重心', '⚡ 強勢次選', '💎 低水精選', '⚽ 精選第 4 注', '🎯 特色第 5 注'];
+    const combinedSingles = [...singleStrictPool.slice(0, 5)];
+    if (combinedSingles.length < 5) {
+      for (const r of singleRefPool) {
+        if (combinedSingles.length >= 5) break;
+        combinedSingles.push(r);
+      }
+    }
+
+    const singles = combinedSingles.map((item, idx) => {
+      const m = item.match, c = item.cand;
       const minReq = minSingleStake(c.marketType);
       const recStake = suggestedStake(st, c.kelly || 1.2, c.marketType);
       const why = [];
-      if (top.vigSaved >= 3.0) why.push(`${c.market}抽水僅 ${top.vig}%（比主客和省 ${top.vigSaved}%）`);
-      else why.push(`${c.market}抽水 ${top.vig}%`);
-      why.push(`模型勝率 ${c.prob}% 跑贏隱含 ${c.imp}%（EV +${c.ev}%）`);
-      if (m.directionConflict) why.push('屬讓盤過深逆盤值博');
-      else if (m.consensus >= 75) why.push(`4模型共識 ${m.consensus}%`);
-
-      single = {
+      if (item.vigSaved >= 3.0) why.push(`${c.market}抽水僅 ${item.vig}%（比主客和省 ${item.vigSaved}%）`);
+      else why.push(`${c.market}抽水 ${item.vig}%`);
+      if (item.isStrictEv) why.push(`模型勝率 ${c.prob}% 跑贏隱含 ${c.imp}%（EV +${c.ev}%）`);
+      else why.push(`高勝率低水參考（模型勝率 ${c.prob}% · EV ${c.ev >= 0 ? '+' : ''}${c.ev}%）`);
+      if (item.intlConfirmed) why.push('🌍 國際莊家賠率同步印證');
+      else if (m.directionConflict) why.push('屬讓盤過深逆盤值博');
+      else if (m.consensus >= 75) why.push(`8模型共識 ${m.consensus}%`);
+      const allList = m.allCandidates || m.candidates || [];
+      const candIdx = Math.max(0, allList.findIndex((x) => x.sel === c.sel));
+      return {
         available: true,
+        rank: idx + 1,
+        roleLabel: item.isStrictEv ? (roleLabels[idx] || `🎯 精選第 ${idx + 1} 注`) : `📋 低水參考 #${idx + 1}`,
+        isStrictEv: item.isStrictEv,
+        intlConfirmed: item.intlConfirmed,
         match: m,
         cand: c,
-        candIdx: Math.max(0, (m.candidates || []).findIndex((x) => x.sel === c.sel)),
-        vig: top.vig,
-        vigSaved: top.vigSaved,
+        candIdx,
+        vig: item.vig,
+        vigSaved: item.vigSaved,
         minStake: minReq,
         recStake,
         potentialPayout: +(recStake * c.odds).toFixed(1),
         reasons: why,
       };
+    });
+
+    let single;
+    if (singles.length > 0 && singles[0].isStrictEv) {
+      single = singles[0];
+    } else if (singles.length > 0) {
+      single = {
+        ...singles[0],
+        available: true,
+        isRefOnly: true,
+      };
     } else {
       single = {
         available: false,
-        reason: '今日馬會盤口抽水偏高或貼近真實機率，暫未有場次達到單注重心門檻（EV ≥ +2.5% 且勝率 ≥ 38%），建議忍手觀望！',
+        reason: '今日馬會暫無符合基本條件嘅賽前賽事，建議稍後更新抓賠再睇！',
       };
     }
 
-    // ---- Track B: Dynamic Snowball Multi-Parlay Optimizer ----
+    // ---- Helper to evaluate a specific (subset of legs, formula) with exact 2^n enumeration ----
+    function evalParlayPackage(subset, f, tierTag, tierDesc, isRefPack) {
+      const n = subset.length;
+      const legObjs = subset.map(({ match: m, cand: c, vig }) => ({
+        frontEndId: m.id,
+        tournament: m.tournament,
+        kickoff: m.kickoff,
+        home: m.home,
+        away: m.away,
+        homeEn: (m.hp && m.hp.en) || m.home,
+        awayEn: (m.ap && m.ap.en) || m.away,
+        market: c.market,
+        marketType: c.marketType,
+        side: c.side,
+        line: Number(c.line || 0),
+        sel: c.sel,
+        odds: Number(c.odds),
+        prob: Number(c.prob),
+        ev: Number(c.ev),
+        vig,
+      }));
+      const hasHdc = legObjs.some((l) => l.marketType === 'HDC');
+      const avgVig = +(legObjs.reduce((s, l) => s + l.vig, 0) / n).toFixed(1);
+      const vigSaved = +(Math.max(0, avgHadVig - avgVig)).toFixed(1);
+      const combosByK = f.ks.map((k) => combinations(legObjs.map((_, i) => i), k));
+      const allCombos = combosByK.flat();
+      const totalLines = allCombos.length;
+      const minUnit = minParlayUnitStake(legObjs, totalLines);
+      const minTotal = minUnit * totalLines;
+
+      const pArr = legObjs.map((l) => Math.max(0.05, Math.min(0.95, l.prob / 100)));
+      const mArr = legObjs.map((l, i) => (1 + l.ev / 100) / pArr[i]);
+      let expRatio = 0, profitProb = 0, hitAnyProb = 0, allWinProb = 1, kellyGrowth = 0;
+      const fFrac = 0.04;
+      for (let i = 0; i < n; i++) allWinProb *= pArr[i];
+      const totalMasks = 1 << n;
+      for (let mask = 0; mask < totalMasks; mask++) {
+        let probMask = 1;
+        for (let i = 0; i < n; i++) probMask *= ((mask & (1 << i)) ? pArr[i] : (1 - pArr[i]));
+        let sumMult = 0;
+        for (const grp of allCombos) {
+          let prod = 1;
+          for (const idx of grp) {
+            if (mask & (1 << idx)) prod *= mArr[idx];
+            else { prod = 0; break; }
+          }
+          sumMult += prod;
+        }
+        const r = sumMult / totalLines;
+        expRatio += probMask * r;
+        if (r > 1.0001) profitProb += probMask;
+        if (r > 0.0001) hitAnyProb += probMask;
+        kellyGrowth += probMask * Math.log(Math.max(0.01, 1 + fFrac * (r - 1)));
+      }
+      const snowballEvPct = +((expRatio - 1) * 100).toFixed(2);
+      const profitProbPct = +(profitProb * 100).toFixed(1);
+      const hitAnyProbPct = +(hitAnyProb * 100).toFixed(1);
+      const allWinProbPct = +(allWinProb * 100).toFixed(1);
+
+      const targetTotal = Math.max(minTotal, Math.round((Math.max(st.cash, st.initialBankroll) * 0.02) / 10) * 10);
+      let recUnit = Math.max(minUnit, Math.round((targetTotal / totalLines) / 10) * 10);
+      if (recUnit * totalLines > st.cash && st.cash >= minTotal) {
+        recUnit = Math.max(minUnit, Math.floor((st.cash / totalLines) / 10) * 10);
+      }
+      const recTotal = recUnit * totalLines;
+      const maxPayout = calcParlayPotentialPayout(legObjs, f.ks, recUnit);
+      const optScore = (kellyGrowth * 12000) + (0.14 * snowballEvPct) + (0.045 * hitAnyProbPct) + (0.03 * profitProbPct) + (vigSaved * 0.08);
+      return {
+        n, legs: legObjs,
+        tierTag, tierDesc, isRefPack: Boolean(isRefPack),
+        formulaCode: f.code, formulaLabel: f.label, formulaDesc: f.desc,
+        ks: f.ks, totalLines, hasHdc, avgVig, vigSaved,
+        minUnit, minTotal, recUnit, recTotal, maxPayout,
+        snowballEvPct, profitProbPct, hitAnyProbPct, allWinProbPct,
+        kellyGrowth, optScore,
+      };
+    }
+
+    // ---- Track B: Up to 4 Tiered Multi-Parlay Packages ----
+    const parlays = [];
+    const strictCount = parlayStrictPool.length;
+    const effectivePool = strictCount >= 2
+      ? parlayStrictPool.slice(0, 5)
+      : [...parlayStrictPool, ...parlayRefPool].slice(0, 4);
+    const isRefMode = strictCount < 2;
+
+    if (effectivePool.length >= 2) {
+      const f2x1 = getParlayFormulas(2).find((f) => f.code === '2x1');
+      const f3x1 = getParlayFormulas(3).find((f) => f.code === '3x1');
+      const f3x4 = getParlayFormulas(3).find((f) => f.code === '3x4');
+      const f4x1 = getParlayFormulas(4).find((f) => f.code === '4x1');
+      const f4x5 = getParlayFormulas(4).find((f) => f.code === '4x5');
+      const f4x11 = getParlayFormulas(4).find((f) => f.code === '4x11');
+
+      // Tier 1: 🛡️ 穩健 2串1 (highest hit-rate 2 legs from top 4)
+      const steady2 = [...effectivePool.slice(0, Math.min(4, effectivePool.length))]
+        .sort((a, b) => (b.cand.prob * (1 + Math.max(0, b.cand.ev) / 50)) - (a.cand.prob * (1 + Math.max(0, a.cand.ev) / 50)))
+        .slice(0, 2);
+      if (f2x1 && steady2.length === 2) {
+        parlays.push(evalParlayPackage(steady2, f2x1, isRefMode ? '📋 穩膽參考 2串1' : '🛡️ 穩健 2串1', '最高命中率 2 關精選，穩定累積滾雪球', isRefMode));
+      }
+
+      // Tier 2: ⚖️ 防斷關 3串4 (if >= 3 legs)
+      if (effectivePool.length >= 3 && f3x4) {
+        parlays.push(evalParlayPackage(effectivePool.slice(0, 3), f3x4, isRefMode ? '📋 容錯參考 3串4' : '⚖️ 防斷關 3串4', '3條2串1 + 1條3串1，斷1關仍可收回派彩', isRefMode));
+      }
+
+      // Tier 3: 🚀 高回報 3串1 或 4串1
+      if (effectivePool.length >= 4 && f4x1 && !isRefMode) {
+        parlays.push(evalParlayPackage(effectivePool.slice(0, 4), f4x1, '🚀 高回報 4串1', '4關獨立正EV直博最高賠率倍數', false));
+      } else if (effectivePool.length >= 3 && f3x1) {
+        parlays.push(evalParlayPackage(effectivePool.slice(0, 3), f3x1, isRefMode ? '📋 倍率參考 3串1' : '🚀 高回報 3串1', '3關直串放大期望值回報', isRefMode));
+      }
+
+      // Tier 4: 🔥 混合玩法過關 (4串5 / 4串11 or diverse-market 2串1)
+      if (effectivePool.length >= 4 && (f4x5 || f4x11) && !isRefMode) {
+        const chosenF = f4x5 || f4x11;
+        parlays.push(evalParlayPackage(effectivePool.slice(0, 4), chosenF, `🔥 滾雪球 ${chosenF.label}`, '4場容錯全攻略，兼顧中派率與高上限', false));
+      } else if (effectivePool.length >= 3 && f2x1 && !isRefMode) {
+        // Alternate 2-leg combo using #1 + #3 for diversification
+        parlays.push(evalParlayPackage([effectivePool[0], effectivePool[2]], f2x1, '🔥 副選 2串1', '分散風險配搭，主膽搭次選值博關口', false));
+      }
+    }
+
     let parlay;
-    if (parlayPool.length < 2) {
+    if (parlays.length > 0) {
+      const sorted = [...parlays].sort((a, b) => b.optScore - a.optScore);
+      const best = sorted[0];
+      const why = [];
+      if (isRefMode) {
+        why.push(`今日嚴格正EV關口僅 ${strictCount} 場，以下為低抽水高勝率參考過關（切忌重注）`);
+      } else if (best.ks.length > 1 || best.ks[0] < best.n) {
+        why.push(`動態揀選「${best.formulaLabel}」防斷 1 關（有派彩機率達 ${best.hitAnyProbPct}%，比硬博 ${best.n}串1 更穩健）`);
+      } else {
+        why.push(`各關命中率夠高，直博「${best.formulaLabel}」將滾雪球期望值放到最大（+${best.snowballEvPct}%）`);
+      }
+      why.push(`平均盤口抽水僅 ${best.avgVig}%${best.vigSaved >= 2 ? `（比全買主客和慳 ${best.vigSaved}% 抽水）` : ''}`);
+      if (best.hasHdc) why.push(`含讓球盤自動配合 HK$${HDC_MIN_TOTAL} 起步（建議每注 $${best.recUnit} × ${best.totalLines}注 = $${best.recTotal}）`);
+
       parlay = {
-        available: false,
-        poolCount: parlayPool.length,
-        reason: parlayPool.length === 1
-          ? `今日僅得 1 場（${parlayPool[0].match.home} vs ${parlayPool[0].match.away}）達到正期望值過關標準（EV ≥ +2% 且勝率 ≥ 42%），強行搭馬會高抽水負 EV 場次只會拖低期望值，故【今日冇合適多串過關】！`
-          : '今日暫無場次達到多串關口標準（EV ≥ +2%、勝率 ≥ 42%、賠率 ≥ 1.40），切忌為串而串硬搭負 EV 盤口，故【今日冇合適多串過關】！',
+        available: true,
+        isRefOnly: isRefMode,
+        poolCount: strictCount,
+        best,
+        alternatives: parlays,
+        reasons: why,
       };
     } else {
-      const topLegsPool = parlayPool.slice(0, 4);
-      const evaluated = [];
-
-      for (let n = 2; n <= topLegsPool.length; n++) {
-        const subset = topLegsPool.slice(0, n);
-        const legObjs = subset.map(({ match: m, cand: c, vig }) => ({
-          frontEndId: m.id,
-          tournament: m.tournament,
-          kickoff: m.kickoff,
-          home: m.home,
-          away: m.away,
-          homeEn: (m.hp && m.hp.en) || m.home,
-          awayEn: (m.ap && m.ap.en) || m.away,
-          market: c.market,
-          marketType: c.marketType,
-          side: c.side,
-          line: Number(c.line || 0),
-          sel: c.sel,
-          odds: Number(c.odds),
-          prob: Number(c.prob),
-          ev: Number(c.ev),
-          vig,
-        }));
-
-        const hasHdc = legObjs.some((l) => l.marketType === 'HDC');
-        const avgVig = +(legObjs.reduce((s, l) => s + l.vig, 0) / n).toFixed(1);
-        const vigSaved = +(Math.max(0, avgHadVig - avgVig)).toFixed(1);
-
-        // Evaluate pure multi-leg All-Up formulas (exclude single-containing x3/x7/x15 so multi-parlay stays true parlay)
-        const forms = getParlayFormulas(n).filter((f) => !f.ks.includes(1));
-
-        for (const f of forms) {
-          const combosByK = f.ks.map((k) => combinations(legObjs.map((_, i) => i), k));
-          const allCombos = combosByK.flat();
-          const totalLines = allCombos.length;
-          const minUnit = minParlayUnitStake(legObjs, totalLines);
-          const minTotal = minUnit * totalLines;
-
-          // Exact 2^n outcome enumeration preserving exact Dixon-Coles EV on every leg
-          const pArr = legObjs.map((l) => Math.max(0.05, Math.min(0.95, l.prob / 100)));
-          const mArr = legObjs.map((l, i) => (1 + l.ev / 100) / pArr[i]);
-
-          let expRatio = 0;
-          let profitProb = 0;
-          let hitAnyProb = 0;
-          let allWinProb = 1;
-          let kellyGrowth = 0;
-          const fFrac = 0.04;
-
-          for (let i = 0; i < n; i++) allWinProb *= pArr[i];
-
-          const totalMasks = 1 << n;
-          for (let mask = 0; mask < totalMasks; mask++) {
-            let probMask = 1;
-            for (let i = 0; i < n; i++) {
-              probMask *= ((mask & (1 << i)) ? pArr[i] : (1 - pArr[i]));
-            }
-            let sumMult = 0;
-            for (const grp of allCombos) {
-              let prod = 1;
-              for (const idx of grp) {
-                if (mask & (1 << idx)) prod *= mArr[idx];
-                else { prod = 0; break; }
-              }
-              sumMult += prod;
-            }
-            const r = sumMult / totalLines;
-            expRatio += probMask * r;
-            if (r > 1.0001) profitProb += probMask;
-            if (r > 0.0001) hitAnyProb += probMask;
-            kellyGrowth += probMask * Math.log(Math.max(0.01, 1 + fFrac * (r - 1)));
-          }
-
-          const snowballEvPct = +((expRatio - 1) * 100).toFixed(2);
-          const profitProbPct = +(profitProb * 100).toFixed(1);
-          const hitAnyProbPct = +(hitAnyProb * 100).toFixed(1);
-          const allWinProbPct = +(allWinProb * 100).toFixed(1);
-
-          // Recommended unit stake: ~1.5%..2.5% of bankroll split across lines, snapped to $10 and >= minUnit
-          const targetTotal = Math.max(minTotal, Math.round((Math.max(st.cash, st.initialBankroll) * 0.02) / 10) * 10);
-          let recUnit = Math.max(minUnit, Math.round((targetTotal / totalLines) / 10) * 10);
-          if (recUnit * totalLines > st.cash && st.cash >= minTotal) {
-            recUnit = Math.max(minUnit, Math.floor((st.cash / totalLines) / 10) * 10);
-          }
-          const recTotal = recUnit * totalLines;
-          const maxPayout = calcParlayPotentialPayout(legObjs, f.ks, recUnit);
-
-          // Quality gate: must genuinely beat single compounding (>= +4% EV) and have realistic hit chance (>= 20%)
-          if (snowballEvPct < 4.0 || hitAnyProbPct < 20.0) continue;
-
-          // Risk-adjusted Snowball Score: balances geometric Kelly growth, compounded EV, hit stability, and low vig
-          const optScore = (kellyGrowth * 12000) + (0.14 * snowballEvPct) + (0.045 * hitAnyProbPct) + (0.03 * profitProbPct) + (vigSaved * 0.08);
-
-          evaluated.push({
-            n,
-            legs: legObjs,
-            formulaCode: f.code,
-            formulaLabel: f.label,
-            formulaDesc: f.desc,
-            ks: f.ks,
-            totalLines,
-            hasHdc,
-            avgVig,
-            vigSaved,
-            minUnit,
-            minTotal,
-            recUnit,
-            recTotal,
-            maxPayout,
-            snowballEvPct,
-            profitProbPct,
-            hitAnyProbPct,
-            allWinProbPct,
-            kellyGrowth,
-            optScore,
-          });
-        }
-      }
-
-      evaluated.sort((a, b) => b.optScore - a.optScore);
-      if (!evaluated.length) {
-        parlay = {
-          available: false,
-          poolCount: parlayPool.length,
-          reason: `雖有 ${parlayPool.length} 場輕微正 EV，但串關後滾雪球期望值或中派機率未達穩健門檻（EV ≥ +4% 且有派彩機率 ≥ 20%），寧缺毋濫，建議只買單注！`,
-        };
-      } else {
-        const best = evaluated[0];
-        // Pick up to 3 distinct formula alternatives for transparent comparison
-        const alts = [best];
-        for (const item of evaluated.slice(1)) {
-          if (alts.length >= 3) break;
-          if (!alts.some((x) => x.formulaCode === item.formulaCode)) alts.push(item);
-        }
-        const why = [];
-        if (best.ks.length > 1 || best.ks[0] < best.n) {
-          why.push(`動態揀選「${best.formulaLabel}」防斷 1 關（有派彩機率達 ${best.hitAnyProbPct}%，比硬博 ${best.n}串1 更穩健）`);
-        } else {
-          why.push(`各關命中率夠高，直博「${best.formulaLabel}」將滾雪球期望值放到最大（+${best.snowballEvPct}%）`);
-        }
-        why.push(`平均盤口抽水僅 ${best.avgVig}%${best.vigSaved >= 2 ? `（比全買主客和慳 ${best.vigSaved}% 抽水）` : ''}`);
-        if (best.hasHdc) why.push(`含讓球盤自動配合 HK$${HDC_MIN_TOTAL} 起步（建議每注 $${best.recUnit} × ${best.totalLines}注 = $${best.recTotal}）`);
-
-        parlay = {
-          available: true,
-          poolCount: parlayPool.length,
-          best,
-          alternatives: alts,
-          reasons: why,
-        };
-      }
+      parlay = {
+        available: false,
+        poolCount: strictCount,
+        reason: '今日賽前賽事不足 2 場合資格關口，暫未組建多串過關！',
+      };
     }
 
     // ---- Track C: Overall Verdict ----
+    const strictSinglesCount = singles.filter((s) => s.isStrictEv).length;
     let verdict = 'NONE';
-    let verdictTitle = '🟨 今日忍手觀望（暫無達標重心飛）';
-    let verdictSub = '馬會盤口抽水偏高或未見明顯價值錯價，寧缺毋濫保本金！';
-    if (single.available && parlay.available) {
-      if (parlay.best.snowballEvPct >= single.cand.ev * 1.45 && parlay.best.hitAnyProbPct >= 32) {
+    let verdictTitle = '📋 今日嚴格 +EV 較少（附低水精選參考飛）';
+    let verdictSub = `掃描 ${preMatches.length} 場 11 玩法盤口，提供 ${singles.length} 注單場精選及 ${parlays.length} 組多串方案供比較！`;
+    if (strictSinglesCount > 0 && parlay.available && !parlay.isRefOnly) {
+      if (parlay.best.snowballEvPct >= single.cand.ev * 1.45 && parlay.best.hitAnyProbPct >= 30) {
         verdict = 'BOTH_PARLAY_TOP';
         verdictTitle = `🏆 首選多串滾雪球：${parlay.best.formulaLabel}（EV +${parlay.best.snowballEvPct}%）`;
-        verdictSub = `今日有 ${parlay.poolCount} 場獨立正 EV 價值盤，低抽水串關滾雪球回報明顯跑贏單注；亦附最穩健單注重心供分注！`;
+        verdictSub = `今日有 ${strictSinglesCount} 場嚴格 +EV 單注及 ${parlays.length} 組梯度多串（穩健／防斷關／高回報），低抽水複利明顯跑贏單注！`;
       } else {
         verdict = 'BOTH_SINGLE_TOP';
         verdictTitle = `🏆 首選單注重心：${single.match.home} ${single.cand.sel}（EV +${single.cand.ev}%）`;
-        verdictSub = `單注勝率與凱利穩定度最高，亦可搭配下方「${parlay.best.formulaLabel}」小注博滾雪球！`;
+        verdictSub = `共有 ${strictSinglesCount} 場嚴格 +EV 精選單注，亦可搭配下方 ${parlays.length} 組多串過關小注博滾雪球！`;
       }
-    } else if (single.available) {
+    } else if (strictSinglesCount > 0) {
       verdict = 'SINGLE_ONLY';
-      verdictTitle = `🎯 今日宜買單注：${single.match.home} ${single.cand.sel}（暫無合適多串）`;
-      verdictSub = '只有 1 場達標重心，不強行湊數組過關，單場出擊最抵！';
-    } else if (parlay.available) {
+      verdictTitle = `🎯 今日精選 ${strictSinglesCount} 場單注重心（首選 ${single.match.home} ${single.cand.sel}）`;
+      verdictSub = '單注值博率突出，另附低水參考過關供輕注比較！';
+    } else if (parlay.available && !parlay.isRefOnly) {
       verdict = 'PARLAY_ONLY';
       verdictTitle = `🎀 今日重心多串：${parlay.best.formulaLabel}（EV +${parlay.best.snowballEvPct}%）`;
       verdictSub = '多場低抽水正 EV 組合後產生滾雪球複利優勢！';
@@ -1109,12 +1192,15 @@ window.HKJCSimBet = (function () {
     return {
       generatedAt: nowTs(),
       scannedMatches: preMatches.length,
+      strictSinglesCount,
       avgHadVig,
       verdict,
       verdictTitle,
       verdictSub,
       single,
+      singles,
       parlay,
+      parlays,
     };
   }
 
@@ -1125,6 +1211,8 @@ window.HKJCSimBet = (function () {
     if (marketType === 'HDC') return side === 'H' ? f(r.HDC_H) : f(r.HDC_A);
     if (marketType === 'HIL') return side === 'OVER' ? f(r.HIL_High) : f(r.HIL_Low);
     if (marketType === 'FHA') return side === 'H' ? f(r.FHA_H) : side === 'D' ? f(r.FHA_D) : f(r.FHA_A);
+    if (marketType === 'FHL') return side === 'OVER' ? f(r.FHL_High) : f(r.FHL_Low);
+    if (marketType === 'FTS') return side === 'H' ? f(r.FTS_H) : side === 'A' ? f(r.FTS_A) : f(r.FTS_N);
     if (marketType === 'CHL') return side === 'OVER' ? f(r.CHL_High) : f(r.CHL_Low);
     if (marketType === 'HHA') return side === 'H' ? f(r.HHA_H) : side === 'D' ? f(r.HHA_D) : f(r.HHA_A);
     if (marketType === 'HLH') return side === 'OVER' ? f(r.HLH_High) : f(r.HLH_Low);
@@ -1244,7 +1332,7 @@ window.HKJCSimBet = (function () {
       g.stake += Number(b.stake || 0);
       g.profit += Number(b.profit || 0);
     };
-    const mLabels = { HAD: '主客和', HDC: '讓球盤', HIL: '入球大細', FHA: '半場', CHL: '角球', HHA: '讓球主客和', HLH: '主隊入球', HLA: '客隊入球', PARLAY: '多串過關' };
+    const mLabels = { HAD: '主客和', HDC: '讓球盤', HIL: '入球大細', FHA: '半場', FHL: '半場大細', FTS: '第一隊入球', CHL: '角球', HHA: '讓球主客和', HLH: '主隊入球', HLA: '客隊入球', PARLAY: '多串過關' };
     for (const b of settledAsc) {
       const mk = b.betType === 'PARLAY' ? 'PARLAY' : (b.marketType || 'HAD');
       bump(byMarketMap, mLabels[mk] || mk, b);

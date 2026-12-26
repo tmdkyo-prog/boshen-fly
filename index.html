@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>波神帶你飛 · 馬會足球AI 桌面戰情儀錶盤 v3.6</title>
+  <title>波神帶你飛 · 馬會足球AI 全球情報專家儀錶盤 v4.0</title>
   <style>
     :root {
       /* v2.0 LuLu Piggy Football "UNITE THE TEAM" Stadium Comic Palette */
@@ -653,7 +653,7 @@
       </div>
       <div style="min-width:0;">
         <div style="font-size:15px;font-weight:900;color:var(--outline);">波神帶你飛</div>
-        <div style="font-size:10.5px;font-weight:800;color:var(--muted);">⚡ v3.5 桌面戰情台</div>
+        <div style="font-size:10.5px;font-weight:800;color:var(--muted);">🌐 v4.0 全球情報台</div>
       </div>
     </div>
 
@@ -689,7 +689,7 @@
     <div class="ticker-bar tnum" id="liveTickerBar">
       <span class="ticker-tag">LIVE</span>
       <div class="ticker-track-wrap">
-        <div class="ticker-track" id="liveTickerTrack">📡 正在直連馬會抓取最新 8 大玩法賠率與即場走地行情...</div>
+        <div class="ticker-track" id="liveTickerTrack">📡 正在直連馬會抓取最新 11 大玩法賠率、全球情報與即場走地行情...</div>
       </div>
     </div>
 
@@ -701,7 +701,7 @@
       <div style="flex:1; min-width:0;">
         <div class="hero-title-row">
           <h1 class="hero-title">波神帶你飛</h1>
-          <span class="pill-tag">🖥️ v3.6 專業帳本版</span>
+          <span class="pill-tag">🌐 v4.0 全球情報專家版</span>
         </div>
         <div class="status-pill" id="syncStatusPill">
           <span class="dot-live"></span>
@@ -722,10 +722,10 @@
       </div>
       <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
       <div class="prog-steps">
-        <span id="ps1">① 讀賠率/CLV</span>
-        <span id="ps2">② 8模型+全8玩法</span>
+        <span id="ps1">① 讀11玩法/情報</span>
+        <span id="ps2">② 8模型+國際對照</span>
         <span id="ps3">③ AI點評/回測</span>
-        <span id="ps4">④ 自動結算</span>
+        <span id="ps4">④ 47國自動結算</span>
       </div>
     </section>
 
@@ -741,8 +741,8 @@
         <img src="lulu_kick.png" alt="今日重心" onerror="this.style.display='none';this.parentElement.textContent='🎯';" />
       </div>
       <div style="flex:1;min-width:0;">
-        <div style="font-size:14.5px;font-weight:900;color:var(--outline);">🎯 今日重心推薦 · 一鍵出飛</div>
-        <div style="font-size:11px;color:#6E4335;font-weight:800;margin-top:1px;">按抽水結構＋滾雪球EV動態揀單注/多串（唔夾絕不強推）</div>
+        <div style="font-size:14.5px;font-weight:900;color:var(--outline);">🎯 今日重心推薦 · Top-5單注 ＋ 4級多串</div>
+        <div style="font-size:11px;color:#6E4335;font-weight:800;margin-top:1px;">覆蓋 11 玩法＋國際莊印證，動態推薦 5 注單場及多檔過關方案</div>
       </div>
       <span class="focus-cta-go">GO! →</span>
     </button>
@@ -894,11 +894,11 @@
 
   <input type="file" id="browserFileInput" accept=".csv,text/csv" style="display:none;" />
   <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none;" />
-  <script src="engine.js?v=3.6"></script>
-  <script src="sim_bet.js?v=3.6"></script>
-  <script src="share_card.js?v=3.6"></script>
-  <script src="hkjc_scraper.js?v=3.6"></script>
-  <script src="expert_agent.js?v=3.6"></script>
+  <script src="engine.js?v=4.0"></script>
+  <script src="sim_bet.js?v=4.0"></script>
+  <script src="share_card.js?v=4.0"></script>
+  <script src="hkjc_scraper.js?v=4.0"></script>
+  <script src="expert_agent.js?v=4.0"></script>
   <script>
     const E = window.HKJCEngine;
     const S = window.HKJCSimBet;
@@ -910,6 +910,7 @@
     let MATCHES = [];
     let LAST_RAW_ROWS = [];
     let RECENT_RESULTS = [];
+    let MATCH_INTEL = {};
     let CURRENT_CSV_NAME = 'live_odds_latest.csv';
     let DAILY_OVERVIEW = '';
     let AI_MODEL_LABEL = '內置量化引擎';
@@ -1085,6 +1086,8 @@
 
     function getMatchScopeCands(m, scope) {
       if (scope === 'FHA') return m.fhaCandidates || [];
+      if (scope === 'FHL') return m.fhlCandidates || [];
+      if (scope === 'FTS') return m.ftsCandidates || [];
       if (scope === 'CHL') return m.chlCandidates || [];
       if (scope === 'HHA') return m.hhaCandidates || [];
       if (scope === 'TG') return m.teamGoalCandidates || [];
@@ -1341,11 +1344,11 @@
         E.evaluateBacktestFromCsv(rows);
         if (RECENT_RESULTS.length) E.evaluateBacktestFromResults(RECENT_RESULTS);
 
-        setProgress(true, 55, `② 執行 8 大模型 + 全 8 玩法分析 (${rows.length} 場)...`, 2);
+        setProgress(true, 55, `② 執行 8 大模型 + 11 玩法 + 全球情報分析 (${rows.length} 場)...`, 2);
         setStatus(`8 大模型演算中 (${rows.length} 場)...`, 'running');
         await sleep(120);
 
-        MATCHES = E.analyzeAll(rows, earlyRows, BUNDLE, null);
+        MATCHES = E.analyzeAll(rows, earlyRows, BUNDLE, null, MATCH_INTEL);
         E.recordPredictionsForBacktest(MATCHES);
         DAILY_OVERVIEW = E.buildOverview(MATCHES);
         AI_MODEL_LABEL = '內置量化引擎';
@@ -1601,8 +1604,8 @@
       const m = st.matches.find((x) => x.id === SCRAPER_CHART_MATCH_ID);
       const recs = SCR.getMatchHistory(SCRAPER_CHART_MATCH_ID);
       const pools = [
-        ['HAD', '主客和'], ['FHA', '半場'], ['HDC', '讓球'], ['HIL', '入球大細'],
-        ['CHL', '角球大細'], ['HLH', '主入球'], ['HLA', '客入球'], ['HHA', '讓球主客和']
+        ['HAD', '主客和'], ['FHA', '半場'], ['FHL', '半場大細'], ['HDC', '讓球'], ['HIL', '入球大細'],
+        ['CHL', '角球大細'], ['HLH', '主入球'], ['HLA', '客入球'], ['HHA', '讓球主客和'], ['FTS', '第一隊入球'], ['OOE', '入球單雙']
       ];
       document.getElementById('scrChartTitle').textContent = m
         ? `${m.frontEndId} ${m.homeTeam?.name_ch || ''} vs ${m.awayTeam?.name_ch || ''}`
@@ -2068,9 +2071,12 @@
           ${exp ? `
             <div class="scr-pools">
               ${renderScraperPoolBox('半場主客和 FHA', p.FHA, pp.FHA, [['H','主'],['D','和'],['A','客']], false)}
+              ${renderScraperPoolBox('半場大細 FHL', p.FHL, pp.FHL, [['H','大'],['L','細']], true)}
               ${renderScraperPoolBox('讓球主客和 HHA', p.HHA, pp.HHA, [['H','主'],['D','和'],['A','客']], true)}
+              ${renderScraperPoolBox('第一隊入球 FTS', p.FTS, pp.FTS, [['H','主'],['A','客'],['N','無']], false)}
               ${renderScraperPoolBox('主隊入球 HLH', p.HLH, pp.HLH, [['H','大'],['L','細']], true)}
               ${renderScraperPoolBox('客隊入球 HLA', p.HLA, pp.HLA, [['H','大'],['L','細']], true)}
+              ${renderScraperPoolBox('入球單雙 OOE', p.OOE, pp.OOE, [['O','單'],['E','雙']], false)}
             </div>` : ''}
           <div class="action-row" style="margin-top:8px;">
             <button class="btn btn-soft btn-xs" style="flex:1;" onclick="toggleScraperExpand('${m.id}')">${exp ? '收起玩法 ▲' : '更多玩法 ▼'}</button>
@@ -2347,7 +2353,7 @@
         return `<span class="badge b-loss">💨 ${label || '全輸'}</span>`;
       };
 
-      const settlePlaceholder = (mt) => mt === 'CHL' ? '主:客角球' : (mt === 'FHA' ? '半場比數' : '90分比數');
+      const settlePlaceholder = (mt) => mt === 'CHL' ? '主:客角球' : ((mt === 'FHA' || mt === 'FHL') ? '半場比數' : '90分比數');
 
       const renderBetCard = (b) => {
         if (b.betType === 'PARLAY') {
@@ -2560,31 +2566,42 @@
             </div>
 
             <div class="action-row" style="margin-top:10px;">
-              <button class="btn btn-pink" style="flex:1;" onclick="runExpertNow()">⚡ 巡盤落注</button>
+              <button class="btn btn-pink" style="flex:1.2;" id="btnExpertIntelScan" onclick="runExpertWithIntelNow()">🔎 搜查情報並巡盤</button>
+              <button class="btn btn-sky" style="flex:1;" onclick="runExpertNow()">⚡ 快速巡盤</button>
               <button class="btn btn-grass" style="flex:1;" onclick="settleExpertNow()">⚖️ 自動結算</button>
-              <button class="btn btn-sky" style="flex:0 0 auto;" id="btnExpertAi" onclick="runExpertAiDebrief()">✨ AI復盤</button>
             </div>
             <div class="action-row" style="margin-top:7px;">
               <button class="btn btn-grass btn-xs" style="flex:1;" onclick="followExpertPending()">📋 一鍵跟買專家進行中飛 (${es.pendingCount})</button>
-              <button class="btn btn-sun btn-xs" onclick="syncCloudExpertNow()">🔄 同步雲端</button>
-              <button class="btn btn-soft btn-xs" style="color:#D43059;" onclick="resetExpertNow()">重置</button>
+              <button class="btn btn-sun btn-xs" id="btnExpertAi" onclick="runExpertAiDebrief()">✨ AI復盤</button>
+              <button class="btn btn-soft btn-xs" onclick="syncCloudExpertNow()">🔄 同步雲端</button>
             </div>
+            <details style="margin-top:8px;font-size:12px;">
+              <summary style="cursor:pointer;font-weight:800;color:var(--sky-dark);">⚙️ 自由增減專家初始本金 / 重置專家帳戶</summary>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;">
+                ${[5000, 10000, 20000, 50000].map(v => `<button class="chip" onclick="document.getElementById('inpExpBankroll').value=${v}">$${v.toLocaleString()}</button>`).join('')}
+              </div>
+              <div class="action-row" style="margin-top:7px;">
+                <input id="inpExpBankroll" class="search-input tnum" type="number" step="500" min="500" value="${es.initialBankroll}" style="flex:1;" />
+                <button class="btn btn-sun btn-xs" style="flex:0 0 auto;padding:8px 12px;" onclick="applyExpertBankroll(false)">調整專家本金</button>
+                <button class="btn btn-soft btn-xs" style="flex:0 0 auto;padding:8px 12px;color:#D43059;" onclick="applyExpertBankroll(true)">重置清空</button>
+              </div>
+            </details>
           </div>
 
           <div class="set-card">
-            <div class="set-title">⚙️ 專家風格切換 & 動態進化規則（8模型 · 防重疊 · 落飛避雷）</div>
+            <div class="set-title">⚙️ 專家風格切換 & 高頻進化規則（8模型 · 全球情報印證 · 9玩法）</div>
             <div class="chips" style="margin-bottom:8px;">
-              <button class="chip ${strat.profileKey === 'CONSERVATIVE' ? 'active' : ''}" onclick="setExpertProfile('CONSERVATIVE')">🛡️ 保守穩健</button>
-              <button class="chip ${(!strat.profileKey || strat.profileKey === 'BALANCED') ? 'active' : ''}" onclick="setExpertProfile('BALANCED')">⚖️ 穩健平衡</button>
-              <button class="chip ${strat.profileKey === 'AGGRESSIVE' ? 'active' : ''}" onclick="setExpertProfile('AGGRESSIVE')">🚀 進取滾雪球</button>
+              <button class="chip ${strat.profileKey === 'CONSERVATIVE' ? 'active' : ''}" onclick="setExpertProfile('CONSERVATIVE')">🛡️ 保守穩健 (1單+1串)</button>
+              <button class="chip ${(!strat.profileKey || strat.profileKey === 'BALANCED') ? 'active' : ''}" onclick="setExpertProfile('BALANCED')">⚖️ 積極平衡 (3單+2串)</button>
+              <button class="chip ${strat.profileKey === 'AGGRESSIVE' ? 'active' : ''}" onclick="setExpertProfile('AGGRESSIVE')">🚀 高頻進取 (4單+3串)</button>
             </div>
             <div class="cmp-grid tnum">
-              <div class="cmp-pill"><div class="k">🎫 單注門檻 / 注碼</div><div class="v">EV ≥ +${strat.minEv || 2.5}% · ${strat.kellyScale || 1.0}x 凱利</div></div>
-              <div class="cmp-pill"><div class="k">🎀 多串門檻 / 防重疊</div><div class="v">滾雪球 ≥ +${strat.parlayMinEv || 5.0}% · 禁重疊膽</div></div>
+              <div class="cmp-pill"><div class="k">🎫 單注門檻 / 每輪上限</div><div class="v">EV ≥ +${strat.minEv || 1.8}% · 最多 ${strat.maxSinglesPerCycle || 3} 單</div></div>
+              <div class="cmp-pill"><div class="k">🎀 多串門檻 / 每輪上限</div><div class="v">滾雪球 ≥ +${strat.parlayMinEv || 3.8}% · 最多 ${strat.maxParlaysPerCycle || 2} 串</div></div>
               <div class="cmp-pill"><div class="k">📊 單注實戰 ROI</div><div class="v" style="color:${es.singleStats.profit >= 0 ? '#198241' : '#D43059'};">${es.singleStats.count}注 (${es.singleStats.roi >= 0 ? '+' : ''}${es.singleStats.roi}%)</div></div>
               <div class="cmp-pill"><div class="k">🎀 多串實戰 ROI</div><div class="v" style="color:${es.parlayStats.profit >= 0 ? '#198241' : '#D43059'};">${es.parlayStats.count}條 (${es.parlayStats.roi >= 0 ? '+' : ''}${es.parlayStats.roi}%)</div></div>
-              <div class="cmp-pill"><div class="k">⚡ 專家平均 CLV</div><div class="v" style="color:${es.clv && es.clv.avgClvPct >= 0 ? '#198241' : 'var(--outline)'};">${es.clv && es.clv.avgClvPct !== null ? (es.clv.avgClvPct >= 0 ? '+' : '') + es.clv.avgClvPct + '% (' + es.clv.beatClvPct + '%贏盤)' : '落注後自動追蹤'}</div></div>
-              <div class="cmp-pill"><div class="k">💪 強項盤口 / 避雷</div><div class="v" style="color:#198241;">${preferTxt} · ≤${strat.maxOdds || 3.6}倍</div></div>
+              <div class="cmp-pill"><div class="k">⚡ 專家平均 CLV / 容納</div><div class="v" style="color:${es.clv && es.clv.avgClvPct >= 0 ? '#198241' : 'var(--outline)'};">${es.clv && es.clv.avgClvPct !== null ? (es.clv.avgClvPct >= 0 ? '+' : '') + es.clv.avgClvPct + '%' : '追蹤中'} · 上限 ${strat.maxPending || 12} 注</div></div>
+              <div class="cmp-pill"><div class="k">💪 強項盤口 / 避雷</div><div class="v" style="color:#198241;">${preferTxt} · ≤${strat.maxOdds || 3.8}倍</div></div>
             </div>
             <div class="chart-box tnum" style="margin-top:10px;">
               <div style="font-size:11px;font-weight:800;color:var(--sky-dark);margin-bottom:4px;">📈 專家資金曲線</div>
@@ -2685,6 +2702,7 @@
                     : `派 $${b.payout} (<b style="color:${b.profit >= 0 ? '#198241' : '#D43059'}">${b.profit >= 0 ? '+' : ''}$${b.profit}</b>)`}</span>
                 </div>
                 <div style="font-size:11px;color:var(--muted);margin-top:5px;">💡 入場理由：${b.reason || '-'}</div>
+                ${b.intelNote ? `<div style="font-size:11px;color:#198241;font-weight:800;margin-top:3px;">🌍 情報印證：${b.intelNote}</div>` : ''}
                 ${b.reflection ? `<div style="font-size:11.5px;color:var(--sky-dark);font-weight:800;margin-top:4px;">📝 賽後反思：${b.reflection}</div>` : ''}
                 ${b.status === 'PENDING' ? `
                   <div class="score-inline">
@@ -2870,6 +2888,45 @@
       }
     }
 
+    async function runExpertWithIntelNow() {
+      if (!EXP) return;
+      if (!MATCHES.length) { showToast('請先刷新馬會最新賠率 ⚽'); return; }
+      const btn = document.getElementById('btnExpertIntelScan');
+      if (btn) { btn.disabled = true; btn.textContent = '🔎 搜查情報中...'; }
+      setStatus('🔎 專家正在向 ESPN 搜查焦點賽事國際莊家賠率、近5場戰績及傷停...', 'running');
+      try {
+        const enriched = EXP.fetchLiveIntelForTopMatches ? await EXP.fetchLiveIntelForTopMatches(MATCHES, 6) : 0;
+        if (enriched > 0) {
+          for (const m of MATCHES) {
+            if (m.intel) MATCH_INTEL[m.id] = m.intel;
+          }
+          // Re-run quant analysis with freshly harvested global sharp odds & last-5 form
+          if (LAST_RAW_ROWS.length) {
+            MATCHES = E.analyzeAll(LAST_RAW_ROWS, [], BUNDLE, null, MATCH_INTEL);
+          }
+        }
+        const r = await EXP.runAutoCycle(MATCHES, LAST_RAW_ROWS, RECENT_RESULTS);
+        render();
+        setStatus(`🔎 專家情報巡盤完成 (${nowTimeStr()})`, 'done');
+        if (r.settledCount > 0 || r.placedCount > 0) {
+          celebrateCompletion(`🔎 搜得 ${enriched} 場全球情報 · 結算 ${r.settledCount} 注 · 新落單注 ${r.placedSingles || 0} ＋ 多串 ${r.placedParlays || 0}！`);
+        } else {
+          showToast(`🔎 已搜查 ${enriched} 場最新國際情報並完成巡盤（暫無新達標未落注賽事）`);
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '🔎 搜查情報並巡盤'; }
+      }
+    }
+
+    function applyExpertBankroll(resetAll) {
+      if (!EXP || !EXP.setCustomBankroll) return;
+      const v = Number(document.getElementById('inpExpBankroll')?.value || 10000);
+      if (resetAll && !window.confirm(`確定重置專家帳本並設新本金 HK$${v.toLocaleString()}？`)) return;
+      EXP.setCustomBankroll(v, resetAll);
+      render();
+      showToast(resetAll ? `已重置專家帳本，新本金 HK$${v.toLocaleString()} ✨` : `已調整專家初始本金至 HK$${v.toLocaleString()} ✨`);
+    }
+
     async function runExpertNow() {
       if (!EXP) return;
       if (!MATCHES.length) { showToast('請先刷新雲端最新賠率 ⚽'); return; }
@@ -3034,6 +3091,7 @@
         <div class="chips" style="margin-bottom:8px;">
           <button class="chip ${BET_MARKET_SCOPE === 'MAIN' ? 'active' : ''}" onclick="switchBetScope('MAIN')">⚽ 90分主盤 (${(m.candidates || []).length})</button>
           ${(m.fhaCandidates || []).length ? `<button class="chip ${BET_MARKET_SCOPE === 'FHA' ? 'active' : ''}" onclick="switchBetScope('FHA')">⏱️ 半場 FHA (${m.fhaCandidates.length})</button>` : ''}
+          ${(m.fhlCandidates || []).length ? `<button class="chip ${BET_MARKET_SCOPE === 'FHL' ? 'active' : ''}" onclick="switchBetScope('FHL')">⏱️ 半場大細 FHL (${m.fhlCandidates.length})</button>` : ''}
           ${(m.chlCandidates || []).length ? `<button class="chip ${BET_MARKET_SCOPE === 'CHL' ? 'active' : ''}" onclick="switchBetScope('CHL')">🚩 角球 CHL (${m.chlCandidates.length})</button>` : ''}
           ${(m.hhaCandidates || []).length ? `<button class="chip ${BET_MARKET_SCOPE === 'HHA' ? 'active' : ''}" onclick="switchBetScope('HHA')">⚖️ 讓球主客和 (${m.hhaCandidates.length})</button>` : ''}
           ${(m.teamGoalCandidates || []).length ? `<button class="chip ${BET_MARKET_SCOPE === 'TG' ? 'active' : ''}" onclick="switchBetScope('TG')">🥅 主客入球 (${m.teamGoalCandidates.length})</button>` : ''}
@@ -3580,10 +3638,17 @@
 
         <div class="set-card" style="margin-top:10px;padding:11px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-weight:900;font-size:12.5px;color:var(--outline);">🩺 臨場陣容 / 傷停情報 (ESPN)</span>
-            <button class="btn btn-sun btn-xs" id="btnCheckInjury" onclick="loadInjuryIntelNow()">查最新傷停</button>
+            <span style="font-weight:900;font-size:12.5px;color:var(--outline);">🌍 全球情報 · 國際莊家賠率 / 近5場 / 傷停 (ESPN)</span>
+            <button class="btn btn-sun btn-xs" id="btnCheckInjury" onclick="loadInjuryIntelNow()">🔎 即時拉取情報</button>
           </div>
-          <div id="injuryBox" style="font-size:11.5px;color:var(--muted);margin-top:6px;">點擊右方按鈕即時查詢本場傷停與賽前頭條。</div>
+          <div id="injuryBox" style="font-size:11.5px;color:var(--muted);margin-top:6px;">
+            ${m.intel ? `
+              ${m.intel.intlOdds && m.intel.intlOdds.h ? `<div class="tnum" style="color:var(--outline);margin-bottom:4px;"><b>🏦 ${m.intel.intlOdds.provider} 國際賠率：</b>主 ${m.intel.intlOdds.h} / 和 ${m.intel.intlOdds.d} / 客 ${m.intel.intlOdds.a} (抽水 ${m.intel.intlOdds.overround}%)${m.intel.intlOdds.ouLine ? ` · 大小 ${m.intel.intlOdds.ouLine} (大${m.intel.intlOdds.overDec} / 細${m.intel.intlOdds.underDec})` : ''}</div>` : ''}
+              ${m.intel.lastFive ? `<div class="tnum" style="color:var(--sky-dark);margin-bottom:4px;"><b>📊 近5場真實戰績：</b>主 <b>${m.intel.lastFive.homeStr || '-'}</b> (均入${m.intel.lastFive.homeAvgGf ?? '-'}/失${m.intel.lastFive.homeAvgGa ?? '-'}) vs 客 <b>${m.intel.lastFive.awayStr || '-'}</b> (均入${m.intel.lastFive.awayAvgGf ?? '-'}/失${m.intel.lastFive.awayAvgGa ?? '-'})</div>` : ''}
+              ${(m.intel.injuries || []).length ? `<ul class="focus-reasons" style="margin-top:4px;">${m.intel.injuries.map((x) => `<li>🩺 ${x}</li>`).join('')}</ul>` : ''}
+              ${(m.intel.news || []).length ? `<div style="margin-top:4px;font-size:11px;">📰 ${m.intel.news.join(' / ')}</div>` : ''}
+            ` : '點擊右方按鈕即時查詢本場國際莊家賠率對照、近5場戰績、傷停與賽前頭條。'}
+          </div>
         </div>
 
         <div class="kpi-grid" style="margin-top:10px;">
@@ -3632,15 +3697,17 @@
         </div>
 
         <div class="set-card" style="margin-top:10px;padding:12px;font-size:12px;" class="tnum">
-          <div style="font-weight:900;font-size:13px;margin-bottom:6px;color:var(--outline);">🎯 全 8 玩法 EV 排序（含半場 / 角球 / 讓球主客和 / 主客入球）</div>
+          <div style="font-weight:900;font-size:13px;margin-bottom:6px;color:var(--outline);">🎯 全 11 玩法 EV 排序（含半場大細 FHL / 首隊入球 FTS / 角球）</div>
           <div>預期入球：主 <b>${m.dc.lh}</b> : 客 <b>${m.dc.la}</b>（共 <b>${m.dc.totalGoals}</b> 球 · BTTS ${(m.dc.btts * 100).toFixed(0)}%${m.expectedCorners ? ` · 預期角球 <b>${m.expectedCorners}</b>` : ''}）</div>
           <div style="margin-top:3px;">Top-3 波膽：<b>${formatTopScoresShort(m.dc)}</b></div>
           <div class="chips" style="margin:8px 0;">
             <button class="chip ${DETAIL_MARKET_TAB === 'MAIN' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='MAIN';renderDetailModal()">⚽ 90分主盤</button>
             ${(m.fhaCandidates || []).length ? `<button class="chip ${DETAIL_MARKET_TAB === 'FHA' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='FHA';renderDetailModal()">⏱️ 半場 FHA</button>` : ''}
+            ${(m.fhlCandidates || []).length ? `<button class="chip ${DETAIL_MARKET_TAB === 'FHL' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='FHL';renderDetailModal()">⏱️ 半場大細 FHL</button>` : ''}
             ${(m.chlCandidates || []).length ? `<button class="chip ${DETAIL_MARKET_TAB === 'CHL' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='CHL';renderDetailModal()">🚩 角球 CHL</button>` : ''}
             ${(m.hhaCandidates || []).length ? `<button class="chip ${DETAIL_MARKET_TAB === 'HHA' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='HHA';renderDetailModal()">⚖️ 讓球主客和</button>` : ''}
             ${(m.teamGoalCandidates || []).length ? `<button class="chip ${DETAIL_MARKET_TAB === 'TG' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='TG';renderDetailModal()">🥅 主客入球</button>` : ''}
+            ${(m.ftsCandidates || []).length ? `<button class="chip ${DETAIL_MARKET_TAB === 'FTS' ? 'active' : ''}" onclick="DETAIL_MARKET_TAB='FTS';renderDetailModal()">🥇 首隊入球 FTS</button>` : ''}
           </div>
           <div style="border-top:1px solid #E9F3FA;padding-top:6px;">
             ${list.map((c, idx) => {
@@ -3677,9 +3744,15 @@
         const res = await E.fetchMatchInjuryIntel(m);
         if (!box) return;
         let html = `<div style="font-weight:800;color:${res.injuries && res.injuries.length ? '#B85200' : 'var(--grass-dark)'};">${res.note}</div>`;
+        if (res.intlOdds && res.intlOdds.h) {
+          html += `<div class="tnum" style="margin-top:4px;color:var(--outline);"><b>🏦 ${res.intlOdds.provider} 國際賠率：</b>主 ${res.intlOdds.h} / 和 ${res.intlOdds.d} / 客 ${res.intlOdds.a} (抽水 ${res.intlOdds.overround}%)${res.intlOdds.ouLine ? ` · 大小 ${res.intlOdds.ouLine} (大${res.intlOdds.overDec} / 細${res.intlOdds.underDec})` : ''}</div>`;
+        }
+        if (res.lastFive) {
+          html += `<div class="tnum" style="margin-top:3px;color:var(--sky-dark);"><b>📊 近5場戰績：</b>主 <b>${res.lastFive.homeStr || '-'}</b> (均入${res.lastFive.homeAvgGf ?? '-'}/失${res.lastFive.homeAvgGa ?? '-'}) vs 客 <b>${res.lastFive.awayStr || '-'}</b> (均入${res.lastFive.awayAvgGf ?? '-'}/失${res.lastFive.awayAvgGa ?? '-'})</div>`;
+        }
         if (res.venue) html += `<div style="margin-top:2px;">🏟️ 球場：${res.venue}</div>`;
         if (res.injuries && res.injuries.length) {
-          html += `<ul class="focus-reasons" style="margin-top:4px;">${res.injuries.map((x) => `<li>${x}</li>`).join('')}</ul>`;
+          html += `<ul class="focus-reasons" style="margin-top:4px;">${res.injuries.map((x) => `<li>🩺 ${x}</li>`).join('')}</ul>`;
         }
         if (res.headlines && res.headlines.length) {
           html += `<div style="margin-top:4px;font-size:11px;">📰 ${res.headlines.join(' / ')}</div>`;
@@ -3941,35 +4014,47 @@
       const hasAny = rec.single.available || rec.parlay.available;
       const stickerSrc = hasAny ? 'lulu_kick.png' : 'lulu_referee.png';
 
+      const singlesList = (rec.singles && rec.singles.length) ? rec.singles : (rec.single.available ? [rec.single] : []);
       let singleHtml = '';
-      if (rec.single.available) {
-        const s = rec.single, m = s.match, c = s.cand;
+      if (singlesList.length) {
+        const top3Count = Math.min(3, singlesList.length);
         singleHtml = `
           <div class="focus-sec">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-              <div style="font-size:14px;font-weight:900;color:var(--outline);">🎫 單注重心飛</div>
-              <div class="badges">
-                <span class="badge b-ev">EV +${c.ev}%</span>
-                <span class="badge b-win">抽水 ${s.vig}%</span>
-                ${c.marketType === 'HDC' ? '<span class="badge b-A">起步$200</span>' : ''}
-              </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+              <div style="font-size:14px;font-weight:900;color:var(--outline);">🎫 今日精選單注推薦 (Top ${singlesList.length})</div>
+              ${top3Count >= 2 ? `<button class="btn btn-sky btn-xs" onclick="placeFocusTopSingles(${top3Count})">⚡ 一鍵全跟 Top ${top3Count}</button>` : ''}
             </div>
-            <div style="margin-top:8px;font-size:15px;font-weight:900;color:var(--outline);">
-              ${m.id} · ${m.home} <span class="vs-dot">vs</span> ${m.away}
-            </div>
-            <div style="font-size:11px;color:var(--muted);">${m.tournament} · 開賽 ${m.kickoff.slice(5)}</div>
-            <div class="ai-mini tnum" style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;">
-              <div><b>${c.sel}</b> @ ${c.odds}</div>
-              <div>勝率 <b>${c.prob}%</b> (隱含 ${c.imp}%)</div>
-            </div>
-            <ul class="focus-reasons">${s.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
-            <div style="display:flex;justify-content:space-between;font-size:12px;background:var(--sun-soft);padding:8px 11px;border-radius:12px;" class="tnum">
-              <span>建議單注：<b>HK$${s.recStake}</b></span>
-              <span>全贏派彩：<b style="color:#198241;">HK$${s.potentialPayout.toLocaleString()}</b></span>
-            </div>
-            <div class="action-row" style="margin-top:9px;">
-              <button class="btn btn-sky" style="flex:1;" onclick="placeFocusSingle()">🎫 一鍵落注此單場 ($${s.recStake})</button>
-              <button class="btn btn-soft" onclick="closeFocusModal();openBetModal('${m.id}', ${s.candIdx})">✏️ 自定注碼</button>
+            <div style="display:flex;flex-direction:column;gap:9px;">
+              ${singlesList.map((s, idx) => {
+                const m = s.match, c = s.cand;
+                const scopeTag = ['FHA', 'FHL', 'CHL', 'HHA', 'FTS'].includes(c.marketType) ? c.marketType : ((c.marketType === 'HLH' || c.marketType === 'HLA') ? 'TG' : 'MAIN');
+                return `
+                  <div style="background:${idx === 0 ? '#F2FAFF' : '#FFFDF9'};border:1.6px solid ${idx === 0 ? '#7EC2F8' : '#E6EEF5'};border-radius:14px;padding:10px 11px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span style="font-size:12px;font-weight:900;color:var(--outline);">${s.roleLabel || ('#' + (idx + 1))}</span>
+                      <div class="badges">
+                        <span class="badge ${s.isStrictEv ? 'b-ev' : 'b-A'}">EV ${c.ev >= 0 ? '+' : ''}${c.ev}%</span>
+                        <span class="badge b-win">水${s.vig}%</span>
+                        ${s.intlConfirmed ? '<span class="badge b-S">🌍國際莊印證</span>' : ''}
+                        ${c.marketType === 'HDC' ? '<span class="badge b-A">≥$200</span>' : ''}
+                      </div>
+                    </div>
+                    <div style="margin-top:5px;font-size:14px;font-weight:900;color:var(--outline);">
+                      ${m.id} · ${m.home} <span class="vs-dot">vs</span> ${m.away}
+                      <span style="font-size:11px;font-weight:700;color:var(--muted);margin-left:4px;">${m.tournament} · ${m.kickoff.slice(5)}</span>
+                    </div>
+                    <div class="ai-mini tnum" style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">
+                      <div><b>${c.sel}</b> @ <b>${c.odds}</b></div>
+                      <div>勝率 <b>${c.prob}%</b> (隱含 ${c.imp}%) · 建議 <b>$${s.recStake}</b> → 派 <b style="color:#198241;">$${s.potentialPayout}</b></div>
+                    </div>
+                    <div style="font-size:11px;color:var(--muted);margin-top:4px;">💡 ${(s.reasons || []).join(' · ')}</div>
+                    <div class="action-row" style="margin-top:7px;">
+                      <button class="btn ${idx === 0 ? 'btn-sky' : 'btn-grass'} btn-xs" style="flex:1;" onclick="placeFocusSingleAt(${idx})">🎫 一鍵落注 ($${s.recStake})</button>
+                      <button class="btn btn-soft btn-xs" onclick="closeFocusModal();openBetModal('${m.id}', 0, '${scopeTag}')">✏️ 自定</button>
+                      <button class="btn btn-blush btn-xs" onclick="toggleParlayLeg('${m.id}', 0, '${scopeTag}')">➕ 入籃</button>
+                    </div>
+                  </div>`;
+              }).join('')}
             </div>
           </div>`;
       } else {
@@ -3987,28 +4072,29 @@
 
       let parlayHtml = '';
       if (rec.parlay.available) {
-        const alts = rec.parlay.alternatives || [rec.parlay.best];
+        const alts = (rec.parlays && rec.parlays.length) ? rec.parlays : (rec.parlay.alternatives || [rec.parlay.best]);
         const cur = alts[FOCUS_ALT_IDX] || rec.parlay.best;
         parlayHtml = `
           <div class="focus-sec">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-              <div style="font-size:14px;font-weight:900;color:var(--outline);">🎀 多串滾雪球重心飛</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+              <div style="font-size:14px;font-weight:900;color:var(--outline);">🎀 多串過關方案 (${alts.length} 組梯度可選)</div>
               <div class="badges">
-                <span class="badge b-parlay">${cur.formulaLabel} (${cur.totalLines}注)</span>
-                <span class="badge b-ev">滾雪球 EV +${cur.snowballEvPct}%</span>
+                <span class="badge b-parlay">${cur.tierTag || cur.formulaLabel} (${cur.totalLines}注)</span>
+                <span class="badge ${cur.snowballEvPct >= 0 ? 'b-ev' : 'b-A'}">滾雪球 EV ${cur.snowballEvPct >= 0 ? '+' : ''}${cur.snowballEvPct}%</span>
               </div>
             </div>
 
             ${alts.length > 1 ? `
-              <div style="font-size:11px;color:var(--muted);font-weight:800;margin-top:8px;">動態揀最抵過關公式（點擊切換對比）：</div>
-              <div class="focus-alt-row tnum" style="grid-template-columns:repeat(${alts.length}, 1fr);">
+              <div style="font-size:11px;color:var(--muted);font-weight:800;margin-top:8px;">切換穩健 / 防斷關 / 高回報 / 副選組合（點擊即睇明細）：</div>
+              <div class="focus-alt-row tnum" style="grid-template-columns:repeat(${Math.min(4, alts.length)}, 1fr);">
                 ${alts.map((a, i) => `
                   <div class="focus-alt ${i === FOCUS_ALT_IDX ? 'active' : ''}" onclick="selectFocusAlt(${i})">
-                    <div style="font-weight:900;color:var(--outline);">${i === 0 ? '👑 ' : ''}${a.formulaLabel}</div>
-                    <div style="font-weight:900;color:#D43059;">EV +${a.snowballEvPct}%</div>
-                    <div style="color:var(--muted);font-size:10px;">有派彩 ${a.hitAnyProbPct}%</div>
+                    <div style="font-weight:900;color:var(--outline);font-size:11px;">${a.tierTag || a.formulaLabel}</div>
+                    <div style="font-weight:900;color:${a.snowballEvPct >= 0 ? '#D43059' : 'var(--sky-dark)'};">EV ${a.snowballEvPct >= 0 ? '+' : ''}${a.snowballEvPct}%</div>
+                    <div style="color:var(--muted);font-size:10px;">中派 ${a.hitAnyProbPct}% · $${a.recTotal}</div>
                   </div>`).join('')}
               </div>` : ''}
+            ${cur.tierDesc ? `<div style="font-size:11.5px;color:var(--sky-dark);font-weight:800;margin-top:6px;">📌 方案特色：${cur.tierDesc}</div>` : ''}
 
             <div class="cmp-grid tnum" style="margin-top:8px;">
               <div class="cmp-pill"><div class="k">🚀 滾雪球期望值</div><div class="v" style="color:#D43059;">+${cur.snowballEvPct}%</div></div>
@@ -4073,16 +4159,39 @@
         </div>`;
     }
 
-    function placeFocusSingle() {
-      const s = FOCUS_REC && FOCUS_REC.single;
+    function placeFocusSingleAt(idx) {
+      const list = (FOCUS_REC && FOCUS_REC.singles) || (FOCUS_REC && FOCUS_REC.single && FOCUS_REC.single.available ? [FOCUS_REC.single] : []);
+      const s = list[idx];
       if (!s || !s.available) return;
       try {
         const { bet } = S.placeBet(s.match, s.cand, s.recStake);
-        closeFocusModal();
         updatePendingBadge();
         render();
-        celebrateCompletion(`🎫 已一鍵落注今日重心單場：${bet.home} ${bet.sel} (HK$${bet.stake})！`);
+        celebrateCompletion(`🎫 已一鍵落注 ${s.roleLabel || '精選單注'}：${bet.home} ${bet.sel} (HK$${bet.stake})！`);
       } catch (e) { showToast('⚠️ ' + e.message); }
+    }
+
+    function placeFocusTopSingles(count = 3) {
+      const list = ((FOCUS_REC && FOCUS_REC.singles) || []).slice(0, count);
+      if (!list.length) return;
+      const tot = list.reduce((a, s) => a + s.recStake, 0);
+      if (!window.confirm(`確定一鍵跟注 Top ${list.length} 場精選單注？\n合共注碼：HK$${tot.toLocaleString()}`)) return;
+      let placed = 0;
+      for (const s of list) {
+        try {
+          S.placeBet(s.match, s.cand, s.recStake);
+          placed++;
+        } catch (_) {}
+      }
+      closeFocusModal();
+      updatePendingBadge();
+      render();
+      if (placed > 0) celebrateCompletion(`⚡ 已一鍵跟注 Top ${placed} 精選單注！`);
+      else showToast('⚠️ 餘額不足或落注失敗');
+    }
+
+    function placeFocusSingle() {
+      placeFocusSingleAt(0);
     }
 
     function placeFocusParlay() {
@@ -4112,17 +4221,18 @@
 
     function copyFocusReport() {
       const rec = FOCUS_REC; if (!rec) return;
-      const lines = [`🐷 【波神帶你飛】今日重心推薦 (${rec.generatedAt})`, rec.verdictTitle];
-      if (rec.single.available) {
-        const s = rec.single;
-        lines.push(`🎫 單注重心：${s.match.id} ${s.match.home} vs ${s.match.away} → ${s.cand.sel} @ ${s.cand.odds} (EV +${s.cand.ev}% · 抽水 ${s.vig}% · 建議 $${s.recStake})`);
+      const lines = [`🐷 【波神帶你飛 v4.0】今日重心推薦 (${rec.generatedAt})`, rec.verdictTitle];
+      const sList = (rec.singles && rec.singles.length) ? rec.singles : (rec.single.available ? [rec.single] : []);
+      if (sList.length) {
+        lines.push(`🎫 精選單注 (Top ${sList.length})：`);
+        sList.forEach((s, i) => lines.push(`  ${i + 1}. [${s.roleLabel || '精選'}] ${s.match.id} ${s.match.home} vs ${s.match.away} → ${s.cand.sel} @ ${s.cand.odds} (EV ${s.cand.ev >= 0 ? '+' : ''}${s.cand.ev}% · 建議 $${s.recStake})`));
       } else {
         lines.push('🎫 單注重心：今日暫無達標單注');
       }
       if (rec.parlay.available) {
-        const cur = (rec.parlay.alternatives || [rec.parlay.best])[FOCUS_ALT_IDX] || rec.parlay.best;
-        lines.push(`🎀 多串重心：${cur.formulaLabel} (${cur.totalLines}注)｜滾雪球 EV +${cur.snowballEvPct}%｜有派彩 ${cur.hitAnyProbPct}%｜建議 $${cur.recTotal} → 最高派 $${cur.maxPayout}`);
-        cur.legs.forEach((l, i) => lines.push(`   關${i + 1}: ${l.frontEndId} ${l.home}vs${l.away} ${l.sel} @ ${l.odds} (EV+${l.ev}%)`));
+        const cur = ((rec.parlays && rec.parlays.length) ? rec.parlays : (rec.parlay.alternatives || [rec.parlay.best]))[FOCUS_ALT_IDX] || rec.parlay.best;
+        lines.push(`🎀 多串推薦 [${cur.tierTag || cur.formulaLabel}]：${cur.formulaLabel} (${cur.totalLines}注)｜滾雪球 EV ${cur.snowballEvPct >= 0 ? '+' : ''}${cur.snowballEvPct}%｜有派彩 ${cur.hitAnyProbPct}%｜建議 $${cur.recTotal} → 最高派 $${cur.maxPayout}`);
+        cur.legs.forEach((l, i) => lines.push(`   關${i + 1}: ${l.frontEndId} ${l.home}vs${l.away} ${l.sel} @ ${l.odds} (EV ${l.ev >= 0 ? '+' : ''}${l.ev}%)`));
       } else {
         lines.push('🚫 多串重心：今日冇合適多串過關（寧缺毋濫不強推）');
       }
@@ -4299,17 +4409,21 @@
       setProgress(true, 12, '☁️ 正在讀取 GitHub 雲端最新賠率...', 1);
       try {
         const bust = '?t=' + Date.now();
-        const [metaR, liveR, histR, snapR, resR, expR] = await Promise.all([
+        const [metaR, liveR, histR, snapR, resR, expR, intelR] = await Promise.all([
           fetch('data/meta.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch('data/live_odds_latest.csv' + bust).then((r) => r.ok ? r.text() : '').catch(() => ''),
           fetch('data/odds_history.csv' + bust).then((r) => r.ok ? r.text() : '').catch(() => ''),
           fetch('data/scraper_snapshot.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch('data/recent_results.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch('data/expert_ledger.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch('data/match_intel.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
         ]);
         if (!liveR) throw new Error('未能讀取雲端賠率檔 (data/live_odds_latest.csv)');
         if (resR && Array.isArray(resR.results)) {
           RECENT_RESULTS = resR.results;
+        }
+        if (intelR && intelR.byFrontEndId) {
+          MATCH_INTEL = intelR.byFrontEndId;
         }
         if (expR && EXP) {
           EXP.hydrateFromCloud(expR, false);
@@ -4354,17 +4468,19 @@
       }
       const btn = document.getElementById('btnScrapeLive');
       if (btn) { btn.disabled = true; btn.textContent = '📡 直連馬會中...'; }
-      setStatus('📡 正在即時直連馬會抓取最新 8 大玩法賠率...', 'running');
-      setProgress(true, 12, '📡 正在直連香港賽馬會 GraphQL 抓取實時賠率與走地比數...', 1);
+      setStatus('📡 正在即時直連馬會抓取最新 11 大玩法賠率與全球情報...', 'running');
+      setProgress(true, 12, '📡 正在直連香港賽馬會 GraphQL (11 玩法) 及載入全球情報...', 1);
       try {
         const bust = '?t=' + Date.now();
-        const [liveRes, histR, resR, expR] = await Promise.all([
+        const [liveRes, histR, resR, expR, intelR] = await Promise.all([
           SCR.pollLiveOdds(),
           fetch('data/odds_history.csv' + bust).then((r) => r.ok ? r.text() : '').catch(() => ''),
           fetch('data/recent_results.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
           fetch('data/expert_ledger.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch('data/match_intel.json' + bust).then((r) => r.ok ? r.json() : null).catch(() => null),
         ]);
         if (resR && Array.isArray(resR.results)) RECENT_RESULTS = resR.results;
+        if (intelR && intelR.byFrontEndId) MATCH_INTEL = intelR.byFrontEndId;
         if (expR && EXP) EXP.hydrateFromCloud(expR, false);
         const mergedHist = histR || liveRes.historyCsv || E.readFile('last_history.csv') || '';
         if (mergedHist) {

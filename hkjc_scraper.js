@@ -9,6 +9,7 @@
   const GRAPHQL_URL = 'https://info.cld.hkjc.com/graphql/base/';
   const BATCH_1 = ['HAD', 'HDC', 'HIL', 'HHA'];
   const BATCH_2 = ['FHA', 'CHL', 'HLH', 'HLA'];
+  const BATCH_3 = ['FHL', 'FTS', 'OOE'];
 
   // Exact whitelisted HKJC GraphQL query (do not alter whitespace/fields)
   const MATCH_LIST_QUERY = `query matchList($startIndex: Int, $endIndex: Int,$startDate: String, $endDate: String, $matchIds: [String], $tournIds: [String], $fbOddsTypes: [FBOddsType]!, $fbOddsTypesM: [FBOddsType]!, $inplayOnly: Boolean, $featuredMatchesOnly: Boolean, $frontEndIds: [String], $earlySettlementOnly: Boolean, $showAllMatch: Boolean) {
@@ -220,7 +221,7 @@
 
   function buildSignature(pools, rr) {
     const parts = [];
-    for (const k of ['HAD', 'FHA', 'HDC', 'HIL', 'CHL', 'HLH', 'HLA', 'HHA']) {
+    for (const k of ['HAD', 'FHA', 'HDC', 'HIL', 'CHL', 'HLH', 'HLA', 'HHA', 'FHL', 'FTS', 'OOE']) {
       const p = pools[k];
       if (!p || !p.odds) continue;
       const oStr = Object.keys(p.odds).sort().map((ok) => `${ok}=${p.odds[ok]}`).join(':');
@@ -246,7 +247,11 @@
 
   async function pollLiveOdds() {
     const ts = isoNowHkt();
-    const [b1, b2] = await Promise.all([postGraphql(BATCH_1), postGraphql(BATCH_2)]);
+    const [b1, b2, b3] = await Promise.all([
+      postGraphql(BATCH_1),
+      postGraphql(BATCH_2),
+      postGraphql(BATCH_3).catch(() => []),
+    ]);
     const byId = new Map();
 
     const ingestBatch = (arr) => {
@@ -275,6 +280,7 @@
     };
     ingestBatch(b1);
     ingestBatch(b2);
+    ingestBatch(b3);
 
     const histMap = loadHistoryMap();
     const nextMatches = [];
@@ -361,7 +367,7 @@
   }
 
   function buildLiveCsv(matches, filterIds = null) {
-    const header = 'FrontEndID,MatchID,Tournament,HomeTeam,AwayTeam,KickOffTime,Status,Score,Corner,HAD_H,HAD_D,HAD_A,FHA_H,FHA_D,FHA_A,HDC_Line,HDC_H,HDC_A,HIL_Line,HIL_High,HIL_Low,CHL_Line,CHL_High,CHL_Low,HLH_Line,HLH_High,HLH_Low,HLA_Line,HLA_High,HLA_Low,HHA_Line,HHA_H,HHA_D,HHA_A,UpdatedAt';
+    const header = 'FrontEndID,MatchID,Tournament,HomeTeam,AwayTeam,KickOffTime,Status,Score,Corner,HAD_H,HAD_D,HAD_A,FHA_H,FHA_D,FHA_A,HDC_Line,HDC_H,HDC_A,HIL_Line,HIL_High,HIL_Low,CHL_Line,CHL_High,CHL_Low,HLH_Line,HLH_High,HLH_Low,HLA_Line,HLA_High,HLA_Low,HHA_Line,HHA_H,HHA_D,HHA_A,FHL_Line,FHL_High,FHL_Low,FTS_H,FTS_A,FTS_N,OOE_O,OOE_E,UpdatedAt';
     const idSet = filterIds && filterIds.length ? new Set(filterIds) : null;
     const lines = [header];
 
@@ -386,6 +392,9 @@
         poolCond(p, 'HLH'), poolVal(p, 'HLH', 'H'), poolVal(p, 'HLH', 'L'),
         poolCond(p, 'HLA'), poolVal(p, 'HLA', 'H'), poolVal(p, 'HLA', 'L'),
         poolCond(p, 'HHA'), poolVal(p, 'HHA', 'H'), poolVal(p, 'HHA', 'D'), poolVal(p, 'HHA', 'A'),
+        poolCond(p, 'FHL'), poolVal(p, 'FHL', 'H'), poolVal(p, 'FHL', 'L'),
+        poolVal(p, 'FTS', 'H'), poolVal(p, 'FTS', 'A'), poolVal(p, 'FTS', 'N'),
+        poolVal(p, 'OOE', 'O'), poolVal(p, 'OOE', 'E'),
         m.updatedAt || STATE.lastPollTime || '',
       ];
       lines.push(row.map(csvEsc).join(','));
@@ -394,7 +403,7 @@
   }
 
   function buildMatchHistoryCsv(matchId) {
-    const header = 'Timestamp,MatchID,KickOffTime,Status,Score,Corner,HAD_H,HAD_D,HAD_A,FHA_H,FHA_D,FHA_A,HDC_Line,HDC_H,HDC_A,HIL_Line,HIL_High,HIL_Low,CHL_Line,CHL_High,CHL_Low,HLH_Line,HLH_High,HLH_Low,HLA_Line,HLA_High,HLA_Low,HHA_Line,HHA_H,HHA_D,HHA_A';
+    const header = 'Timestamp,MatchID,KickOffTime,Status,Score,Corner,HAD_H,HAD_D,HAD_A,FHA_H,FHA_D,FHA_A,HDC_Line,HDC_H,HDC_A,HIL_Line,HIL_High,HIL_Low,CHL_Line,CHL_High,CHL_Low,HLH_Line,HLH_High,HLH_Low,HLA_Line,HLA_High,HLA_Low,HHA_Line,HHA_H,HHA_D,HHA_A,FHL_Line,FHL_High,FHL_Low,FTS_H,FTS_A,FTS_N,OOE_O,OOE_E';
     const recs = getMatchHistory(matchId);
     const lines = [header];
     for (const r of recs) {
@@ -410,6 +419,9 @@
         poolCond(p, 'HLH'), poolVal(p, 'HLH', 'H'), poolVal(p, 'HLH', 'L'),
         poolCond(p, 'HLA'), poolVal(p, 'HLA', 'H'), poolVal(p, 'HLA', 'L'),
         poolCond(p, 'HHA'), poolVal(p, 'HHA', 'H'), poolVal(p, 'HHA', 'D'), poolVal(p, 'HHA', 'A'),
+        poolCond(p, 'FHL'), poolVal(p, 'FHL', 'H'), poolVal(p, 'FHL', 'L'),
+        poolVal(p, 'FTS', 'H'), poolVal(p, 'FTS', 'A'), poolVal(p, 'FTS', 'N'),
+        poolVal(p, 'OOE', 'O'), poolVal(p, 'OOE', 'E'),
       ];
       lines.push(row.map(csvEsc).join(','));
     }
@@ -418,7 +430,7 @@
 
   // Feed BoshenFly engine.js Steam Radar directly from scraper's accumulated PREEVENT snapshots
   function buildCombinedHistoryCsv(matches) {
-    const header = 'FrontEndID,MatchID,Tournament,HomeTeam,AwayTeam,KickOffTime,Status,Score,Corner,HAD_H,HAD_D,HAD_A,FHA_H,FHA_D,FHA_A,HDC_Line,HDC_H,HDC_A,HIL_Line,HIL_High,HIL_Low,CHL_Line,CHL_High,CHL_Low,HLH_Line,HLH_High,HLH_Low,HLA_Line,HLA_High,HLA_Low,HHA_Line,HHA_H,HHA_D,HHA_A,UpdatedAt';
+    const header = 'FrontEndID,MatchID,Tournament,HomeTeam,AwayTeam,KickOffTime,Status,Score,Corner,HAD_H,HAD_D,HAD_A,FHA_H,FHA_D,FHA_A,HDC_Line,HDC_H,HDC_A,HIL_Line,HIL_High,HIL_Low,CHL_Line,CHL_High,CHL_Low,HLH_Line,HLH_High,HLH_Low,HLA_Line,HLA_High,HLA_Low,HHA_Line,HHA_H,HHA_D,HHA_A,FHL_Line,FHL_High,FHL_Low,FTS_H,FTS_A,FTS_N,OOE_O,OOE_E,UpdatedAt';
     const histMap = loadHistoryMap();
     const lines = [header];
     for (const m of (matches || STATE.matches || [])) {
@@ -441,6 +453,9 @@
           poolCond(p, 'HLH'), poolVal(p, 'HLH', 'H'), poolVal(p, 'HLH', 'L'),
           poolCond(p, 'HLA'), poolVal(p, 'HLA', 'H'), poolVal(p, 'HLA', 'L'),
           poolCond(p, 'HHA'), poolVal(p, 'HHA', 'H'), poolVal(p, 'HHA', 'D'), poolVal(p, 'HHA', 'A'),
+          poolCond(p, 'FHL'), poolVal(p, 'FHL', 'H'), poolVal(p, 'FHL', 'L'),
+          poolVal(p, 'FTS', 'H'), poolVal(p, 'FTS', 'A'), poolVal(p, 'FTS', 'N'),
+          poolVal(p, 'OOE', 'O'), poolVal(p, 'OOE', 'E'),
           r.ts || '',
         ];
         lines.push(row.map(csvEsc).join(','));
@@ -488,6 +503,9 @@
       const pHLH = mkPool(r.HLH_Line, [['H', r.HLH_High], ['L', r.HLH_Low]]);
       const pHLA = mkPool(r.HLA_Line, [['H', r.HLA_High], ['L', r.HLA_Low]]);
       const pHHA = mkPool(r.HHA_Line, [['H', r.HHA_H], ['D', r.HHA_D], ['A', r.HHA_A]]);
+      const pFHL = mkPool(r.FHL_Line, [['H', r.FHL_High], ['L', r.FHL_Low]]);
+      const pFTS = mkPool('', [['H', r.FTS_H], ['A', r.FTS_A], ['N', r.FTS_N]]);
+      const pOOE = mkPool('', [['O', r.OOE_O], ['E', r.OOE_E]]);
       if (pHAD) pools.HAD = pHAD;
       if (pFHA) pools.FHA = pFHA;
       if (pHDC) pools.HDC = pHDC;
@@ -496,6 +514,9 @@
       if (pHLH) pools.HLH = pHLH;
       if (pHLA) pools.HLA = pHLA;
       if (pHHA) pools.HHA = pHHA;
+      if (pFHL) pools.FHL = pFHL;
+      if (pFTS) pools.FTS = pFTS;
+      if (pOOE) pools.OOE = pOOE;
       if (!Object.keys(pools).length) continue;
 
       const ts = r.UpdatedAt || r.Timestamp || '';
@@ -563,7 +584,7 @@
     }
   }
 
-  // Zero-dependency offline SVG multi-line chart for all 8 pools (MV3 CSP safe)
+  // Zero-dependency offline SVG multi-line chart for all 11 pools (MV3 CSP safe)
   function renderPoolChartSvg(records, poolCode) {
     const seriesDef = {
       HAD: [['H', '主', '#10B981'], ['D', '和', '#F59E0B'], ['A', '客', '#F43F5E']],
@@ -574,6 +595,9 @@
       HLH: [['H', '主大', '#10B981'], ['L', '主細', '#F43F5E']],
       HLA: [['H', '客大', '#10B981'], ['L', '客細', '#F43F5E']],
       HHA: [['H', '讓主', '#10B981'], ['D', '讓和', '#F59E0B'], ['A', '讓客', '#F43F5E']],
+      FHL: [['H', '半大', '#10B981'], ['L', '半細', '#F43F5E']],
+      FTS: [['H', '主先', '#10B981'], ['A', '客先', '#F43F5E'], ['N', '無球', '#F59E0B']],
+      OOE: [['O', '單', '#10B981'], ['E', '雙', '#3B82F6']],
     }[poolCode] || [['H', '主', '#10B981'], ['A', '客', '#F43F5E']];
 
     const pts = (records || []).filter((r) => r.pools && r.pools[poolCode] && r.pools[poolCode].odds);

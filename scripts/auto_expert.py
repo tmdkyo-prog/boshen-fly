@@ -20,6 +20,7 @@ DATA_DIR = ROOT / "data"
 LEDGER_PATH = DATA_DIR / "expert_ledger.json"
 LIVE_CSV_PATH = DATA_DIR / "live_odds_latest.csv"
 RESULTS_PATH = DATA_DIR / "recent_results.json"
+INTEL_PATH = DATA_DIR / "match_intel.json"
 BUNDLE_PATH = ROOT / "model_bundle.json"
 
 HKT = timezone(timedelta(hours=8))
@@ -29,7 +30,7 @@ HDC_MIN_TOTAL = 200
 
 MARKET_LABELS = {
     "HAD": "主客和", "HDC": "讓球盤", "HIL": "入球大細",
-    "FHA": "半場", "CHL": "角球", "HHA": "讓球主客和",
+    "FHA": "半場", "FHL": "半場大細", "CHL": "角球", "HHA": "讓球主客和",
     "HLH": "主隊入球", "HLA": "客隊入球", "PARLAY": "多串過關",
 }
 
@@ -44,34 +45,36 @@ PARLAY_FORMULAS = {
 
 def default_ledger(ts):
     return {
-        "version": "2.7",
-        "name": "波神自主投注專家 AI (6大模型·單注/多串雙軌)",
+        "version": "4.0",
+        "name": "波神自主投注專家 AI v4.0 (8大模型·全球情報·高頻單/多串)",
         "updatedAt": ts,
         "initialBankroll": 10000.0,
         "cash": 10000.0,
         "strategy": {
-            "minEv": 2.5,
-            "minProb": 40.0,
-            "maxOdds": 3.6,
+            "minEv": 1.8,
+            "minProb": 38.0,
+            "maxOdds": 3.8,
             "kellyScale": 1.0,
-            "parlayMinEv": 5.0,
-            "parlayMinHitProb": 25.0,
+            "parlayMinEv": 3.8,
+            "parlayMinHitProb": 22.0,
             "parlayScale": 1.0,
-            "dailyCapPct": 15.0,
-            "maxPending": 6,
-            "maxPendingParlays": 2,
-            "preferMarkets": ["HDC", "HIL"],
+            "dailyCapPct": 25.0,
+            "maxPending": 12,
+            "maxPendingParlays": 4,
+            "maxSinglesPerCycle": 3,
+            "maxParlaysPerCycle": 2,
+            "preferMarkets": ["HDC", "HIL", "FHL"],
             "avoidLeagues": [],
-            "marketWeights": {"HAD": 1.0, "HDC": 1.1, "HIL": 1.05, "HHA": 1.0, "FHA": 0.95},
-            "modeLabel": "穩健平衡模式",
+            "marketWeights": {"HAD": 1.0, "HDC": 1.12, "HIL": 1.06, "HHA": 1.02, "FHA": 0.96, "FHL": 1.04, "HLH": 1.0, "HLA": 1.0},
+            "modeLabel": "積極平衡模式",
         },
-        "summaryText": "專家帳戶已升級至 v2.7（6 大量化模型＋單注/多串智能決策），初始本金 HK$10,000，每 30 分鐘自動掃描馬會賽前盤口、自動逐關結算並自我進化規則。",
+        "summaryText": "專家帳戶已升級至 v4.0（8 大量化模型＋全球國際莊家＆近5場情報＋高頻單注/多串雙軌），每 30 分鐘自動掃描馬會 11 大玩法與 47 國聯賽賽果、自動結算並持續進化。",
         "lessons": [
             {
                 "at": ts[:16].replace("T", " "),
                 "type": "INIT",
-                "title": "🚀 波神專家 v2.7 升級（6模型＋單注/多串雙軌）",
-                "detail": "導入 6 大量化模型（含讓球大細 Skellam 逆推＋資金動能貝氏修正），並自動以 2^n 滾雪球 EV 判斷幾時出單注、幾時出 2串1 / 3串4，賽後分開檢討單注與多串 ROI。",
+                "title": "🚀 波神專家 v4.0 升級（全球情報雷達＋11玩法＋高頻雙軌）",
+                "detail": "接入國際莊家賠率印證（DraftKings/bet365）、近5場真實戰績及傷停新聞掃描，擴充至 9 大可結算玩法（含半場大細 FHL），並提升巡盤落注頻率（每輪最多 3 單注＋2 多串）。",
             }
         ],
         "bets": [],
@@ -415,6 +418,10 @@ def update_clv(ledger, csv_rows):
             return safe_float(r.get("HDC_H" if side == "H" else "HDC_A"))
         if mt == "HIL":
             return safe_float(r.get("HIL_High" if side == "OVER" else "HIL_Low"))
+        if mt == "FHA":
+            return safe_float(r.get("FHA_H" if side == "H" else ("FHA_D" if side == "D" else "FHA_A")))
+        if mt == "FHL":
+            return safe_float(r.get("FHL_High" if side == "OVER" else "FHL_Low"))
         if mt == "HHA":
             return safe_float(r.get("HHA_H" if side == "H" else ("HHA_D" if side == "D" else "HHA_A")))
         if mt == "HLH":
@@ -492,9 +499,29 @@ def eval_leg(leg, hg, ag):
         won = (side == "H" and diff > 1e-5) or (side == "D" and abs(diff) <= 1e-5) or (side == "A" and diff < -1e-5)
         if won:
             factor, code, label = odds, "WIN", "全贏"
-    elif mt in ("HIL", "CHL", "HLH", "HLA"):
+    elif mt in ("HIL", "FHL", "CHL", "HLH", "HLA"):
         tot = hg if mt == "HLH" else (ag if mt == "HLA" else hg + ag)
-        if abs(tot - line) < 1e-5:
+        frac = abs(line * 4) % 2
+        if abs(frac - 1) < 1e-3:
+            sub_lines = [line - 0.25, line + 0.25]
+            f_sum = 0.0
+            for sl in sub_lines:
+                if abs(tot - sl) < 1e-5:
+                    f_sum += 0.5 * 1.0
+                elif (side == "OVER" and tot > sl) or (side == "UNDER" and tot < sl):
+                    f_sum += 0.5 * odds
+            factor = f_sum
+            if abs(factor - odds) < 1e-4:
+                code, label = "WIN", "全贏"
+            elif factor > 1.0001:
+                code, label = "HALF_WIN", "贏半"
+            elif abs(factor - 1.0) < 1e-4:
+                code, label = "PUSH", "走盤"
+            elif factor > 0.0001:
+                code, label = "HALF_LOSS", "輸半"
+            else:
+                code, label = "LOSS", "全輸"
+        elif abs(tot - line) < 1e-5:
             factor, code, label = 1.0, "PUSH", "走盤退本"
         elif (side == "OVER" and tot > line) or (side == "UNDER" and tot < line):
             factor, code, label = odds, "WIN", "全贏"
@@ -545,12 +572,13 @@ def build_bet_reflection(bet):
 
 
 def lookup_score(item, by_id, recent_results):
-    if item["marketType"] != "FHA" and item.get("frontEndId") in by_id:
+    is_ht = item["marketType"] in ("FHA", "FHL")
+    if not is_ht and item.get("frontEndId") in by_id:
         hg, ag = by_id[item["frontEndId"]]
         return hg, ag, "馬會 CSV"
-    hit = next((ev for ev in recent_results if team_match(ev.get("home"), item.get("homeEn"), item.get("home")) and team_match(ev.get("away"), item.get("awayEn"), item.get("away"))), None)
+    hit = next((ev for ev in recent_results if (ev.get("frontEndId") and ev.get("frontEndId") == item.get("frontEndId")) or (team_match(ev.get("home"), item.get("homeEn"), item.get("home")) and team_match(ev.get("away"), item.get("awayEn"), item.get("away")))), None)
     if hit:
-        if item["marketType"] == "FHA":
+        if is_ht:
             if hit.get("htH") is not None and hit.get("htA") is not None:
                 return int(hit["htH"]), int(hit["htA"]), "雲端半場賽果"
         else:
@@ -633,7 +661,7 @@ def settle_pending(ledger, csv_rows, recent_results, ts):
                     continue
                 factor, code, label = eval_leg(leg, hg, ag)
                 leg["status"] = "SETTLED"
-                leg["scoreStr"] = f"{hg}-{ag}" + ("半場" if leg["marketType"] == "FHA" else "")
+                leg["scoreStr"] = f"{hg}-{ag}" + ("半場" if leg["marketType"] in ("FHA", "FHL") else "")
                 leg["factor"] = factor
                 leg["resultCode"] = code
                 leg["resultLabel"] = label
@@ -651,7 +679,7 @@ def settle_pending(ledger, csv_rows, recent_results, ts):
         payout = round(b["stake"] * factor, 2)
         profit = round(payout - b["stake"], 2)
         b["status"] = "SETTLED"
-        b["scoreStr"] = f"{hg}-{ag}" + ("半場" if b["marketType"] == "FHA" else "")
+        b["scoreStr"] = f"{hg}-{ag}" + ("半場" if b["marketType"] in ("FHA", "FHL") else "")
         b["payout"] = payout
         b["profit"] = profit
         b["resultCode"] = code
@@ -895,16 +923,18 @@ def eval_best_parlay(pool_items, strat, equity, cash, rem_cap):
     return best_opt
 
 
-def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
+def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts, intel_map=None):
     strat = ledger["strategy"]
+    intel_map = intel_map or {}
     pending = [b for b in ledger["bets"] if b.get("status") == "PENDING"]
-    if len(pending) >= int(strat.get("maxPending", 6)):
+    max_pending = int(strat.get("maxPending", 12))
+    if len(pending) >= max_pending:
         return 0
 
     today_prefix = ts[:10]
     today_stake = sum(b["stake"] for b in ledger["bets"] if str(b.get("placedAt") or "").startswith(today_prefix))
     equity = ledger["cash"] + sum(b["stake"] for b in pending)
-    daily_cap = max(200.0, equity * float(strat.get("dailyCapPct", 15.0)) / 100.0)
+    daily_cap = max(300.0, equity * float(strat.get("dailyCapPct", 25.0)) / 100.0)
     if today_stake >= daily_cap:
         return 0
 
@@ -939,7 +969,7 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
         try:
             ko_dt = datetime.fromisoformat(ko_raw.replace("Z", "+00:00"))
             diff_hrs = (ko_dt - now_hkt).total_seconds() / 3600.0
-            if diff_hrs < 0.4 or diff_hrs > 18.0:
+            if diff_hrs < 0.3 or diff_hrs > 36.0:
                 continue
         except Exception:
             continue
@@ -952,6 +982,10 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
 
         hp = team_db.get(r.get("HomeTeam")) or {"en": r.get("HomeTeam"), "elo": 1480, "form5": 1.35, "xg5": 1.35, "xga5": 1.35, "rest": 6, "src": "Market-Implied Prior"}
         ap = team_db.get(r.get("AwayTeam")) or {"en": r.get("AwayTeam"), "elo": 1480, "form5": 1.35, "xg5": 1.35, "xga5": 1.35, "rest": 6, "src": "Market-Implied Prior"}
+        intel = intel_map.get(fid) or {}
+        intl = intel.get("intlOdds") or {}
+        l5 = intel.get("lastFive") or {}
+        risk_flags = intel.get("riskFlags") or []
 
         shin = devig_shin([had_h, had_d, had_a])
         had_vig = round(calc_overround([had_h, had_d, had_a]), 1)
@@ -986,6 +1020,12 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
         geo = [math.exp(sum(w[k] * math.log(max(1e-4, mods[k][i])) for k in range(8))) for i in range(3)]
         gs = sum(geo)
         ens = [x / gs for x in geo]
+        # v4.0 International Sharp Bookmaker Calibration (DraftKings / bet365)
+        if intl.get("pH") and intl.get("pD") and intl.get("pA"):
+            i_arr = [float(intl["pH"]), float(intl["pD"]), float(intl["pA"])]
+            ens = [0.88 * ens[i] + 0.12 * i_arr[i] for i in range(3)]
+            es = sum(ens)
+            ens = [x / es for x in ens]
 
         top_idx = max(range(3), key=lambda i: ens[i])
         agree = sum(1 for m in mods if max(range(3), key=lambda i: m[i]) == top_idx)
@@ -1009,16 +1049,103 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
             cands.append({"marketType": "HDC", "side": "A", "line": hdc_line, "sel": s_a, "odds": hdc_a, "prob": round(pa * 100, 1), "ev": round(dc["ah"]["evA"] - tilt * 100, 2), "vig": hdc_vig})
         if hil_vig > 0:
             po = dc["pOver"]
+            if intl.get("ouLine") is not None and abs(float(intl["ouLine"]) - hil_line) < 0.05 and intl.get("pOver"):
+                po = max(0.05, min(0.95, 0.82 * po + 0.18 * float(intl["pOver"])))
+            if l5.get("homeAvgGf") is not None and l5.get("awayAvgGf") is not None:
+                l5_tot = 0.5 * ((l5["homeAvgGf"] + (l5.get("awayAvgGa") or 1.2)) + (l5["awayAvgGf"] + (l5.get("homeAvgGa") or 1.2)))
+                po = max(0.05, min(0.95, po + max(-0.025, min(0.025, (l5_tot - (dc["lh"] + dc["la"])) * 0.03))))
             pu = 1.0 - po
             cands.append({"marketType": "HIL", "side": "OVER", "line": hil_line, "sel": f"入球大 Over {hil_line}", "odds": hil_hi, "prob": round(po * 100, 1), "ev": round((po * hil_hi - 1.0) * 100, 2), "vig": hil_vig})
             cands.append({"marketType": "HIL", "side": "UNDER", "line": hil_line, "sel": f"入球細 Under {hil_line}", "odds": hil_lo, "prob": round(pu * 100, 1), "ev": round((pu * hil_lo - 1.0) * 100, 2), "vig": hil_vig})
 
-        min_ev = float(strat.get("minEv", 2.5))
-        min_prob = float(strat.get("minProb", 40.0))
-        max_odds = float(strat.get("maxOdds", 3.6))
+        # v4.0 Expanded Markets: HHA, FHA, FHL, HLH, HLA
+        dc_mat = dc["mat"]
+        hha_line = parse_ah_line(r.get("HHA_Line"))
+        hha_h, hha_d, hha_a = safe_float(r.get("HHA_H")), safe_float(r.get("HHA_D")), safe_float(r.get("HHA_A"))
+        hha_vig = round(calc_overround([hha_h, hha_d, hha_a]), 1) if (hha_line is not None and hha_h and hha_d and hha_a) else 0.0
+        if hha_vig > 0:
+            hs = devig_shin([hha_h, hha_d, hha_a])
+            phh = phd = pha = 0.0
+            for i in range(MAX_GOALS + 1):
+                for j in range(MAX_GOALS + 1):
+                    d = (i + hha_line) - j
+                    if d > 1e-5:
+                        phh += dc_mat[i][j]
+                    elif abs(d) <= 1e-5:
+                        phd += dc_mat[i][j]
+                    else:
+                        pha += dc_mat[i][j]
+            hha_g = [math.exp(0.60 * math.log(max(1e-4, hs[k])) + 0.40 * math.log(max(1e-4, [phh, phd, pha][k]))) for k in range(3)]
+            hha_s = sum(hha_g)
+            hha_p = [x / hha_s for x in hha_g]
+            htag = f"+{hha_line}" if hha_line > 0 else f"{hha_line}"
+            for idx, (lbl, od, side) in enumerate(((f"讓球主勝 HHA-H ({htag})", hha_h, "H"), (f"讓球和局 HHA-D ({htag})", hha_d, "D"), (f"讓球客勝 HHA-A ({htag})", hha_a, "A"))):
+                pm = hha_p[idx]
+                cands.append({"marketType": "HHA", "side": side, "line": hha_line, "sel": lbl, "odds": od, "prob": round(pm * 100, 1), "ev": round((pm * od - 1.0) * 100, 2), "vig": hha_vig})
+
+        ht_mat = build_dc_matrix(dc["lh"] * 0.44, dc["la"] * 0.44, -0.14)
+        fha_h, fha_d, fha_a = safe_float(r.get("FHA_H")), safe_float(r.get("FHA_D")), safe_float(r.get("FHA_A"))
+        fha_vig = round(calc_overround([fha_h, fha_d, fha_a]), 1) if (fha_h and fha_d and fha_a) else 0.0
+        if fha_vig > 0:
+            fs = devig_shin([fha_h, fha_d, fha_a])
+            ht_st = dc_stats(ht_mat, 1.5, None, None, None)
+            fg = [math.exp(0.62 * math.log(max(1e-4, fs[k])) + 0.38 * math.log(max(1e-4, ht_st["probs"][k]))) for k in range(3)]
+            fsum = sum(fg)
+            fp = [x / fsum for x in fg]
+            for idx, (lbl, od, side) in enumerate((("半場主勝 FHA-H", fha_h, "H"), ("半場和局 FHA-D", fha_d, "D"), ("半場客勝 FHA-A", fha_a, "A"))):
+                pm = fp[idx]
+                cands.append({"marketType": "FHA", "side": side, "line": 0.0, "sel": lbl, "odds": od, "prob": round(pm * 100, 1), "ev": round((pm * od - 1.0) * 100, 2), "vig": fha_vig})
+
+        fhl_line = parse_ah_line(r.get("FHL_Line"))
+        fhl_hi, fhl_lo = safe_float(r.get("FHL_High")), safe_float(r.get("FHL_Low"))
+        fhl_vig = round(calc_overround([fhl_hi, fhl_lo]), 1) if (fhl_line is not None and fhl_hi and fhl_lo) else 0.0
+        if fhl_vig > 0:
+            fhl_sh = devig_shin([fhl_hi, fhl_lo])
+            frac = abs(fhl_line * 4) % 2
+            sub_l = [fhl_line - 0.25, fhl_line + 0.25] if abs(frac - 1) < 1e-3 else [fhl_line]
+            po = pu = 0.0
+            for sl in sub_l:
+                for i in range(MAX_GOALS + 1):
+                    for j in range(MAX_GOALS + 1):
+                        if i + j > sl + 1e-5:
+                            po += ht_mat[i][j] / len(sub_l)
+                        elif i + j < sl - 1e-5:
+                            pu += ht_mat[i][j] / len(sub_l)
+            dc_o = po / max(1e-6, po + pu)
+            bo = max(0.08, min(0.92, 0.58 * fhl_sh[0] + 0.42 * dc_o))
+            fhl_lbl = r.get("FHL_Line") or str(fhl_line)
+            cands.append({"marketType": "FHL", "side": "OVER", "line": fhl_line, "sel": f"半場大 Over {fhl_lbl}", "odds": fhl_hi, "prob": round(bo * 100, 1), "ev": round((bo * fhl_hi - 1.0) * 100, 2), "vig": fhl_vig})
+            cands.append({"marketType": "FHL", "side": "UNDER", "line": fhl_line, "sel": f"半場細 Under {fhl_lbl}", "odds": fhl_lo, "prob": round((1 - bo) * 100, 1), "ev": round(((1 - bo) * fhl_lo - 1.0) * 100, 2), "vig": fhl_vig})
+
+        hlh_line = safe_float(r.get("HLH_Line"))
+        hlh_hi, hlh_lo = safe_float(r.get("HLH_High")), safe_float(r.get("HLH_Low"))
+        if hlh_line is not None and hlh_hi and hlh_lo:
+            hlh_vig = round(calc_overround([hlh_hi, hlh_lo]), 1)
+            hlh_sh = devig_shin([hlh_hi, hlh_lo])
+            po = sum(sum(dc_mat[i]) for i in range(MAX_GOALS + 1) if i > hlh_line + 1e-5)
+            pu = sum(sum(dc_mat[i]) for i in range(MAX_GOALS + 1) if i < hlh_line - 1e-5)
+            bo = max(0.08, min(0.92, 0.60 * hlh_sh[0] + 0.40 * (po / max(1e-6, po + pu))))
+            cands.append({"marketType": "HLH", "side": "OVER", "line": hlh_line, "sel": f"主隊大 Over {hlh_line}", "odds": hlh_hi, "prob": round(bo * 100, 1), "ev": round((bo * hlh_hi - 1.0) * 100, 2), "vig": hlh_vig})
+            cands.append({"marketType": "HLH", "side": "UNDER", "line": hlh_line, "sel": f"主隊細 Under {hlh_line}", "odds": hlh_lo, "prob": round((1 - bo) * 100, 1), "ev": round(((1 - bo) * hlh_lo - 1.0) * 100, 2), "vig": hlh_vig})
+
+        hla_line = safe_float(r.get("HLA_Line"))
+        hla_hi, hla_lo = safe_float(r.get("HLA_High")), safe_float(r.get("HLA_Low"))
+        if hla_line is not None and hla_hi and hla_lo:
+            hla_vig = round(calc_overround([hla_hi, hla_lo]), 1)
+            hla_sh = devig_shin([hla_hi, hla_lo])
+            po = sum(sum(dc_mat[i][j] for i in range(MAX_GOALS + 1)) for j in range(MAX_GOALS + 1) if j > hla_line + 1e-5)
+            pu = sum(sum(dc_mat[i][j] for i in range(MAX_GOALS + 1)) for j in range(MAX_GOALS + 1) if j < hla_line - 1e-5)
+            bo = max(0.08, min(0.92, 0.60 * hla_sh[0] + 0.40 * (po / max(1e-6, po + pu))))
+            cands.append({"marketType": "HLA", "side": "OVER", "line": hla_line, "sel": f"客隊大 Over {hla_line}", "odds": hla_hi, "prob": round(bo * 100, 1), "ev": round((bo * hla_hi - 1.0) * 100, 2), "vig": hla_vig})
+            cands.append({"marketType": "HLA", "side": "UNDER", "line": hla_line, "sel": f"客隊細 Under {hla_line}", "odds": hla_lo, "prob": round((1 - bo) * 100, 1), "ev": round(((1 - bo) * hla_lo - 1.0) * 100, 2), "vig": hla_vig})
+
+        min_ev = float(strat.get("minEv", 1.8))
+        min_prob = float(strat.get("minProb", 38.0))
+        max_odds = float(strat.get("maxOdds", 3.8))
 
         best_s = best_p = None
         best_s_sc = best_p_sc = -1e9
+        best_s_note = ""
         for c in cands:
             # Steam Trap Filter: skip bets where sharp money is heavily drifting AGAINST our side (>= 2.0%)
             steam_boost = 1.0
@@ -1029,18 +1156,37 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
                     continue
                 if (c["side"] == "H" and delta_h >= 1.2) or (c["side"] == "A" and delta_a >= 1.2):
                     steam_boost = 1.12
+            # v4.0 Global Sharp Odds & Form Intel Confirmation
+            intl_boost = 1.0
+            note_bits = []
+            if intl:
+                ip = None
+                if c["marketType"] == "HAD":
+                    ip = intl.get("pH" if c["side"] == "H" else ("pD" if c["side"] == "D" else "pA"))
+                elif c["marketType"] == "HIL" and intl.get("ouLine") is not None and abs(float(intl["ouLine"]) - c["line"]) < 0.05:
+                    ip = intl.get("pOver" if c["side"] == "OVER" else "pUnder")
+                if ip and float(ip) * c["odds"] >= 1.015:
+                    intl_boost = 1.15
+                    note_bits.append(f"🌍 {intl.get('provider', '國際莊')}印證")
+            if l5.get("homeStr") and l5.get("awayStr"):
+                note_bits.append(f"近5場 {l5['homeStr']} vs {l5['awayStr']}")
+            if risk_flags:
+                if intl_boost == 1.0:
+                    intl_boost *= 0.94
+                note_bits.append(f"⚠️ 情報留意({','.join(risk_flags[:2])})")
+
             w_m = float(mw.get(c["marketType"], 1.0))
             vig_bonus = max(0.0, (13.0 - c["vig"]) * 0.12)
-            sc = (c["ev"] * math.sqrt(c["prob"] / 100.0) + vig_bonus) * w_m * steam_boost * (1.0 - 0.25 * uncertainty)
-            if 1.40 <= c["odds"] <= max_odds and c["prob"] >= min_prob and min_ev <= c["ev"] <= 16.0:
+            sc = (c["ev"] * math.sqrt(c["prob"] / 100.0) + vig_bonus) * w_m * steam_boost * intl_boost * (1.0 - 0.25 * uncertainty)
+            if 1.38 <= c["odds"] <= max_odds and c["prob"] >= min_prob and min_ev <= c["ev"] <= 16.0:
                 if sc > best_s_sc:
-                    best_s_sc, best_s = sc, c
-            if 1.40 <= c["odds"] <= min(3.20, max_odds) and c["prob"] >= 44.0 and max(2.0, min_ev - 0.3) <= c["ev"] <= 16.0 and consensus >= 50.0:
+                    best_s_sc, best_s, best_s_note = sc, c, " · ".join(note_bits)
+            if 1.38 <= c["odds"] <= min(3.40, max_odds) and c["prob"] >= 42.0 and max(1.4, min_ev - 0.3) <= c["ev"] <= 16.0 and consensus >= 50.0:
                 if sc > best_p_sc:
                     best_p_sc, best_p = sc, c
 
         if best_s:
-            single_picks.append((best_s_sc, r, hp, ap, best_s, agree, uncertainty))
+            single_picks.append((best_s_sc, r, hp, ap, best_s, agree, uncertainty, best_s_note))
         if best_p:
             parlay_pool.append((best_p_sc, r, hp, ap, best_p))
 
@@ -1049,9 +1195,10 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
 
     placed = 0
     picked_single_ids = set()
-    # Track A: Place 1 top Single bet
-    for sc, r, hp, ap, c, agree, unc in single_picks[:1]:
-        if len(pending) + placed >= int(strat.get("maxPending", 6)):
+    max_singles_cycle = int(strat.get("maxSinglesPerCycle", 3))
+    # Track A: Place up to max_singles_cycle Single bets per cycle
+    for idx_s, (sc, r, hp, ap, c, agree, unc, intel_note) in enumerate(single_picks[:max_singles_cycle]):
+        if len(pending) + placed >= max_pending:
             break
         p = c["prob"] / 100.0
         b_od = c["odds"] - 1.0
@@ -1068,7 +1215,7 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
 
         fid_s = r.get("FrontEndID") or r.get("MatchID")
         bet = {
-            "betId": f"EXP_{int(now_hkt.timestamp())}_S",
+            "betId": f"EXP_{int(now_hkt.timestamp())}_S{idx_s + 1}",
             "betType": "SINGLE",
             "placedAt": ts[:16].replace("T", " "),
             "frontEndId": fid_s,
@@ -1087,7 +1234,8 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
             "ev": c["ev"],
             "vig": c["vig"],
             "stake": int(raw_stake),
-            "reason": f"【單注重心·8模型 {agree}/8】勝率 {c['prob']}% · EV +{c['ev']}% · 抽水 {c['vig']}%",
+            "intelNote": intel_note,
+            "reason": f"【單注重心·8模型 {agree}/8】勝率 {c['prob']}% · EV +{c['ev']}% · 抽水 {c['vig']}%" + (f" · {intel_note}" if intel_note else ""),
             "status": "PENDING",
             "resultCode": None,
             "resultLabel": "待開賽 / 進行中",
@@ -1104,44 +1252,55 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts):
         picked_single_ids.add(fid_s)
         placed += 1
 
-    # Track B: Anti-Overlap Smart Multi-Parlay (exclude matches already picked for Single!)
+    # Track B: Anti-Overlap Smart Multi-Parlays (up to maxParlaysPerCycle per run)
     parlay_pool_clean = [x for x in parlay_pool if (x[1].get("FrontEndID") or x[1].get("MatchID")) not in picked_single_ids]
-    pending_parlays = sum(1 for b in ledger["bets"] if b.get("status") == "PENDING" and b.get("betType") == "PARLAY")
-    if pending_parlays < int(strat.get("maxPendingParlays", 2)) and (len(pending) + placed) < int(strat.get("maxPending", 6)):
+    max_parlays_cycle = int(strat.get("maxParlaysPerCycle", 2))
+    used_parlay_fids = set()
+    for idx_p in range(max_parlays_cycle):
+        pending_parlays = sum(1 for b in ledger["bets"] if b.get("status") == "PENDING" and b.get("betType") == "PARLAY")
+        if pending_parlays >= int(strat.get("maxPendingParlays", 4)) or (len(pending) + placed) >= max_pending:
+            break
+        sub_pool = [x for x in parlay_pool_clean if (x[1].get("FrontEndID") or x[1].get("MatchID")) not in used_parlay_fids]
+        if len(sub_pool) < 2:
+            break
         rem_cap = daily_cap - today_stake
-        parlay_opt = eval_best_parlay(parlay_pool_clean, strat, equity, ledger["cash"], rem_cap)
-        if parlay_opt:
-            p_bet = {
-                "betId": f"EXPP_{int(now_hkt.timestamp())}",
-                "betType": "PARLAY",
-                "placedAt": ts[:16].replace("T", " "),
-                "formulaCode": parlay_opt["formulaCode"],
-                "formulaLabel": parlay_opt["formulaLabel"],
-                "formulaDesc": parlay_opt["formulaDesc"],
-                "ks": parlay_opt["ks"],
-                "totalLines": parlay_opt["totalLines"],
-                "unitStake": parlay_opt["unitStake"],
-                "stake": parlay_opt["stake"],
-                "hasHdc": parlay_opt["hasHdc"],
-                "potentialPayout": parlay_opt["potentialPayout"],
-                "snowballEvPct": parlay_opt["snowballEvPct"],
-                "hitAnyProbPct": parlay_opt["hitAnyProbPct"],
-                "legs": parlay_opt["legs"],
-                "reason": f"【多串滾雪球·{parlay_opt['formulaLabel']}】{len(parlay_opt['legs'])}場獨立+EV合體，滾雪球 EV +{parlay_opt['snowballEvPct']}% · 有派彩率 {parlay_opt['hitAnyProbPct']}%",
-                "status": "PENDING",
-                "resultCode": None,
-                "resultLabel": f"過關進行中 (0/{len(parlay_opt['legs'])})",
-                "payout": 0.0,
-                "profit": 0.0,
-                "settledBy": None,
-                "settledAt": None,
-                "reflection": None,
-            }
-            ledger["cash"] = round(ledger["cash"] - p_bet["stake"], 2)
-            ledger["bets"].insert(0, p_bet)
-            placed += 1
+        parlay_opt = eval_best_parlay(sub_pool, strat, equity, ledger["cash"], rem_cap)
+        if not parlay_opt:
+            break
+        p_bet = {
+            "betId": f"EXPP_{int(now_hkt.timestamp())}_{idx_p + 1}",
+            "betType": "PARLAY",
+            "placedAt": ts[:16].replace("T", " "),
+            "formulaCode": parlay_opt["formulaCode"],
+            "formulaLabel": parlay_opt["formulaLabel"],
+            "formulaDesc": parlay_opt["formulaDesc"],
+            "ks": parlay_opt["ks"],
+            "totalLines": parlay_opt["totalLines"],
+            "unitStake": parlay_opt["unitStake"],
+            "stake": parlay_opt["stake"],
+            "hasHdc": parlay_opt["hasHdc"],
+            "potentialPayout": parlay_opt["potentialPayout"],
+            "snowballEvPct": parlay_opt["snowballEvPct"],
+            "hitAnyProbPct": parlay_opt["hitAnyProbPct"],
+            "legs": parlay_opt["legs"],
+            "reason": f"【多串滾雪球·{parlay_opt['formulaLabel']}】{len(parlay_opt['legs'])}場獨立+EV合體，滾雪球 EV +{parlay_opt['snowballEvPct']}% · 有派彩率 {parlay_opt['hitAnyProbPct']}%",
+            "status": "PENDING",
+            "resultCode": None,
+            "resultLabel": f"過關進行中 (0/{len(parlay_opt['legs'])})",
+            "payout": 0.0,
+            "profit": 0.0,
+            "settledBy": None,
+            "settledAt": None,
+            "reflection": None,
+        }
+        ledger["cash"] = round(ledger["cash"] - p_bet["stake"], 2)
+        ledger["bets"].insert(0, p_bet)
+        today_stake += p_bet["stake"]
+        for l in parlay_opt["legs"]:
+            used_parlay_fids.add(l["frontEndId"])
+        placed += 1
 
-    ledger["bets"] = ledger["bets"][:120]
+    ledger["bets"] = ledger["bets"][:180]
     return placed
 
 
@@ -1157,10 +1316,22 @@ def main():
     else:
         ledger = default_ledger(ts)
 
-    # Ensure v2.7 strategy defaults exist on upgraded ledgers
+    # Upgrade legacy ledgers cleanly to v4.0 active cadence defaults
     st_def = default_ledger(ts)["strategy"]
+    strat = ledger.setdefault("strategy", {})
+    if str(ledger.get("version") or "0") < "4.0":
+        strat["minEv"] = min(float(strat.get("minEv", 2.5)), 1.8)
+        strat["minProb"] = min(float(strat.get("minProb", 40.0)), 38.0)
+        strat["maxOdds"] = max(float(strat.get("maxOdds", 3.6)), 3.8)
+        strat["parlayMinEv"] = min(float(strat.get("parlayMinEv", 5.0)), 3.8)
+        strat["parlayMinHitProb"] = min(float(strat.get("parlayMinHitProb", 25.0)), 22.0)
+        strat["dailyCapPct"] = max(float(strat.get("dailyCapPct", 15.0)), 25.0)
+        strat["maxPending"] = max(int(strat.get("maxPending", 6)), 12)
+        strat["maxPendingParlays"] = max(int(strat.get("maxPendingParlays", 2)), 4)
+        strat["maxSinglesPerCycle"] = 3
+        strat["maxParlaysPerCycle"] = 2
     for k, v in st_def.items():
-        ledger.setdefault("strategy", {}).setdefault(k, v)
+        strat.setdefault(k, v)
 
     csv_rows = []
     if LIVE_CSV_PATH.exists():
@@ -1173,6 +1344,13 @@ def main():
             recent_results = (json.loads(RESULTS_PATH.read_text(encoding="utf-8")).get("results")) or []
         except Exception:
             recent_results = []
+
+    intel_map = {}
+    if INTEL_PATH.exists():
+        try:
+            intel_map = (json.loads(INTEL_PATH.read_text(encoding="utf-8")).get("byFrontEndId")) or {}
+        except Exception:
+            intel_map = {}
 
     team_db = {}
     weights = None
@@ -1187,13 +1365,13 @@ def main():
     update_clv(ledger, csv_rows)
     settled_now = settle_pending(ledger, csv_rows, recent_results, ts)
     reflect_and_evolve(ledger, settled_now, ts)
-    placed_now = scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts)
+    placed_now = scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts, intel_map)
 
-    ledger["version"] = "3.0"
-    ledger["name"] = "波神自主投注專家 AI (8大模型·單注/多串·CLV防重疊)"
+    ledger["version"] = "4.0"
+    ledger["name"] = "波神自主投注專家 AI v4.0 (8大模型·全球情報·高頻單/多串)"
     ledger["updatedAt"] = ts
     LEDGER_PATH.write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"AutoExpert v3.0 done: settled {len(settled_now)}, placed {placed_now}, cash HK${ledger['cash']}")
+    print(f"AutoExpert v4.0 done: settled {len(settled_now)}, placed {placed_now}, intel {len(intel_map)}, cash HK${ledger['cash']}")
 
 
 if __name__ == "__main__":

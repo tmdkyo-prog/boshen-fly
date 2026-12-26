@@ -491,9 +491,11 @@ window.HKJCEngine = (function () {
     }
     const risk = m.directionConflict
       ? `⚠️ 屬逆盤／分歧場次（共識${m.consensus}%），切忌盲追主客和，建議嚴守讓球/大細凱利注碼。`
-      : (m.consensus < 72
-        ? `模型意見分歧（共識${m.consensus}%），建議小注或觀望。`
-        : (m.steam !== '平穩' ? `留意早盤異動（${m.steam}），臨場睇正選名單。` : `提防次熱波膽 ${m.dc.topScores[1]?.[0] || '1-1'} (${m.dc.topScores[1]?.[1] || ''}%），嚴守凱利注碼。`));
+      : (m.intel && m.intel.riskFlags && m.intel.riskFlags.length
+        ? `⚠️ 情報雷達偵測到傷停／新聞訊號 (${m.intel.riskFlags.slice(0, 2).join(', ')})，落注前請先閱情報明細。`
+        : (m.consensus < 72
+          ? `模型意見分歧（共識${m.consensus}%），建議小注或觀望。`
+          : (m.steam !== '平穩' ? `留意早盤異動（${m.steam}），臨場睇正選名單。` : `提防次熱波膽 ${m.dc.topScores[1]?.[0] || '1-1'} (${m.dc.topScores[1]?.[1] || ''}%），嚴守凱利注碼。`)));
     const verdict = m.isValue && bb ? `${bb.sel} (EV+${bb.ev}%)` : (m.tier === 'S' || m.tier === 'A' ? `${m.primary} (${m.tier}級首選)` : `${m.lean} (小注)`);
     return { tactical_summary: tac, odds_logic: oddsLogic, risk_warning: risk, ai_verdict: verdict, source: 'builtin_quant' };
   }
@@ -508,12 +510,23 @@ window.HKJCEngine = (function () {
     return `今日分析 ${matches.length} 場馬會賽事，找到 ${vals.length} 場正期望值（+EV）機會及 ${sCnt} 場 S 級高共識主導盤。馬會讓球盤平均抽水 ${avgHdc}%，比主客和 ${avgHad}% 省近一半。` + (topStr ? `焦點價值盤：${topStr}。` : '');
   }
 
-  function analyzeAll(rows, earlyRows, bundle, aiOverlay) {
+  function americanToDec(val) {
+    if (val === null || val === undefined || val === '') return null;
+    const s = String(val).trim().toUpperCase();
+    if (s === 'EVEN' || s === 'EV') return 2.0;
+    const n = parseFloat(s);
+    if (!isFinite(n) || n === 0) return null;
+    if (Math.abs(n) < 50 && n > 1.0) return +n.toFixed(3);
+    return n > 0 ? +(1 + n / 100).toFixed(3) : +(1 + 100 / Math.abs(n)).toFixed(3);
+  }
+
+  function analyzeAll(rows, earlyRows, bundle, aiOverlay, matchIntelMap) {
     const earlyMap = {};
     (earlyRows || []).forEach((r) => {
       const k = r.MatchID || r.FrontEndID;
       if (k) earlyMap[k] = r;
     });
+    const intelByFid = (matchIntelMap && matchIntelMap.byFrontEndId) ? matchIntelMap.byFrontEndId : (matchIntelMap || {});
     const teamDb = (bundle && bundle.team_db) || {};
     const weights = (bundle && bundle.model_weights) || null;
     const matches = [];
@@ -534,6 +547,13 @@ window.HKJCEngine = (function () {
       const baseElo = LEAGUE_ELO[tour] || 1450;
       const hp = teamDb[r.HomeTeam] || { en: r.HomeTeam, elo: baseElo, form5: 1.35, xg5: 1.35, xga5: 1.35, rest: 7, form_str: 'N/A', src: 'Market-Implied Prior' };
       const ap = teamDb[r.AwayTeam] || { en: r.AwayTeam, elo: baseElo, form5: 1.35, xg5: 1.35, xga5: 1.35, rest: 7, form_str: 'N/A', src: 'Market-Implied Prior' };
+      const fid = r.FrontEndID || r.MatchID;
+      const intel = intelByFid[fid] || null;
+      // Enrich missing form strings with live ESPN lastFive if available
+      if (intel && intel.lastFive) {
+        if ((!hp.form_str || hp.form_str === 'N/A') && intel.lastFive.homeStr) hp.form_str = intel.lastFive.homeStr;
+        if ((!ap.form_str || ap.form_str === 'N/A') && intel.lastFive.awayStr) ap.form_str = intel.lastFive.awayStr;
+      }
 
       const shin = devigShin([hadH, hadD, hadA]);
       const hadVig = +calcOverround([hadH, hadD, hadA]).toFixed(1);
@@ -604,6 +624,12 @@ window.HKJCEngine = (function () {
         const hi = Math.min(0.98, Math.min(s * (1 + maxRelDev), s + maxAbsDev));
         return Math.max(lo, Math.min(hi, ens[i]));
       });
+      // v4.0 International Sharp Bookmaker Calibration (DraftKings / bet365 fair probabilities)
+      const intl = intel && intel.intlOdds;
+      if (intl && intl.pH && intl.pD && intl.pA) {
+        const intlArr = [intl.pH, intl.pD, intl.pA];
+        ens = [0, 1, 2].map((i) => 0.88 * ens[i] + 0.12 * intlArr[i]);
+      }
       const esum = ens.reduce((a, b) => a + b, 0);
       ens = ens.map((x) => x / esum);
 
@@ -682,19 +708,27 @@ window.HKJCEngine = (function () {
           const shift = Math.max(-0.02, Math.min(0.02, ((hp.xg5 + ap.xg5) - dc.totalGoals) * 0.04));
           pO = Math.max(0.05, Math.min(0.95, pO + shift));
         }
+        // v4.0 International O/U & Last-5 real goal trend alignment
+        if (intl && intl.ouLine != null && Math.abs(intl.ouLine - hilLine) < 0.05 && intl.pOver) {
+          pO = Math.max(0.05, Math.min(0.95, 0.82 * pO + 0.18 * intl.pOver));
+        }
+        if (intel && intel.lastFive && intel.lastFive.homeAvgGf != null && intel.lastFive.awayAvgGf != null) {
+          const l5Tot = 0.5 * ((intel.lastFive.homeAvgGf + intel.lastFive.awayAvgGa) + (intel.lastFive.awayAvgGf + intel.lastFive.homeAvgGa));
+          const l5Shift = Math.max(-0.025, Math.min(0.025, (l5Tot - dc.totalGoals) * 0.03));
+          pO = Math.max(0.05, Math.min(0.95, pO + l5Shift));
+        }
         const pU = 1 - pO;
         cands.push(scoreCand({ market: '入球大細', marketType: 'HIL', side: 'OVER', line: hilLine, sel: `入球大 Over ${hilLine}`, odds: hilHi, marketVig: hilVig, prob: +(pO * 100).toFixed(1), imp: +(100 / hilHi).toFixed(1), ev: +((pO * hilHi - 1) * 100).toFixed(2), edge: +((pO - 1 / hilHi) * 100).toFixed(2), kelly: kellyPct(pO, hilHi) }));
         cands.push(scoreCand({ market: '入球大細', marketType: 'HIL', side: 'UNDER', line: hilLine, sel: `入球細 Under ${hilLine}`, odds: hilLo, marketVig: hilVig, prob: +(pU * 100).toFixed(1), imp: +(100 / hilLo).toFixed(1), ev: +((pU * hilLo - 1) * 100).toFixed(2), edge: +((pU - 1 / hilLo) * 100).toFixed(2), kelly: kellyPct(pU, hilLo) }));
       }
 
-      // v2.0 Extra HKJC Markets: FHA (半場主客和) & CHL (角球大細)
+      // v2.0 Extra HKJC Markets: FHA (半場主客和) & CHL (角球大細) + v4.0 FHL (半場入球大細) & FTS (第一隊入球)
+      const htMat = buildDcMatrix(dc.lh * 0.44, dc.la * 0.44, -0.14);
       const fhaCands = [];
       const fhaH = safeFloat(r.FHA_H), fhaD = safeFloat(r.FHA_D), fhaA = safeFloat(r.FHA_A);
       const fhaVig = (fhaH && fhaD && fhaA) ? +calcOverround([fhaH, fhaD, fhaA]).toFixed(1) : 0;
       if (fhaVig > 0) {
         const fhaShin = devigShin([fhaH, fhaD, fhaA]);
-        // First-half Dixon-Coles intensity (~44% of full-time lambda, stronger low-score draw correlation)
-        const htMat = buildDcMatrix(dc.lh * 0.44, dc.la * 0.44, -0.14);
         const htSt = dcStatsFromMat(htMat, 1.5, null, null, null);
         // Geometric blend for FHA too (avoid longshot inflation)
         const fhaGeo = [0, 1, 2].map((i) => Math.exp(0.62 * Math.log(Math.max(eps, fhaShin[i])) + 0.38 * Math.log(Math.max(eps, htSt.probs[i]))));
@@ -704,6 +738,33 @@ window.HKJCEngine = (function () {
           const pm = fP[idx], pr = 1 / od;
           fhaCands.push(scoreCand({ market: '半場主客和', marketType: 'FHA', side, line: 0, sel, odds: od, marketVig: fhaVig, prob: +(pm * 100).toFixed(1), imp: +(pr * 100).toFixed(1), ev: +((pm * od - 1) * 100).toFixed(2), edge: +((pm - pr) * 100).toFixed(2), kelly: kellyPct(pm, od) }));
         });
+      }
+
+      const fhlCands = [];
+      const fhlLine = parseAhLine(r.FHL_Line);
+      const fhlHi = safeFloat(r.FHL_High), fhlLo = safeFloat(r.FHL_Low);
+      const fhlVig = (fhlLine !== null && fhlHi && fhlLo) ? +calcOverround([fhlHi, fhlLo]).toFixed(1) : 0;
+      if (fhlVig > 0) {
+        const fhlShin = devigShin([fhlHi, fhlLo]);
+        const frac = Math.abs(fhlLine * 4) % 2;
+        const subLines = Math.abs(frac - 1) < 1e-3 ? [fhlLine - 0.25, fhlLine + 0.25] : [fhlLine];
+        let pO = 0, pU = 0;
+        const wSub = 1 / subLines.length;
+        for (const sl of subLines) {
+          for (let i = 0; i <= MAX_GOALS; i++) {
+            for (let j = 0; j <= MAX_GOALS; j++) {
+              const tot = i + j;
+              if (tot > sl + 1e-5) pO += wSub * htMat[i][j];
+              else if (tot < sl - 1e-5) pU += wSub * htMat[i][j];
+            }
+          }
+        }
+        const dcFhlO = pO / Math.max(1e-6, pO + pU);
+        const blendFhlO = Math.max(0.08, Math.min(0.92, 0.58 * fhlShin[0] + 0.42 * dcFhlO));
+        const blendFhlU = 1 - blendFhlO;
+        const fhlLbl = r.FHL_Line || String(fhlLine);
+        fhlCands.push(scoreCand({ market: '半場大細', marketType: 'FHL', side: 'OVER', line: fhlLine, lineRaw: fhlLbl, sel: `半場大 Over ${fhlLbl}`, odds: fhlHi, marketVig: fhlVig, prob: +(blendFhlO * 100).toFixed(1), imp: +(100 / fhlHi).toFixed(1), ev: +((blendFhlO * fhlHi - 1) * 100).toFixed(2), edge: +((blendFhlO - 1 / fhlHi) * 100).toFixed(2), kelly: kellyPct(blendFhlO, fhlHi) }));
+        fhlCands.push(scoreCand({ market: '半場大細', marketType: 'FHL', side: 'UNDER', line: fhlLine, lineRaw: fhlLbl, sel: `半場細 Under ${fhlLbl}`, odds: fhlLo, marketVig: fhlVig, prob: +(blendFhlU * 100).toFixed(1), imp: +(100 / fhlLo).toFixed(1), ev: +((blendFhlU * fhlLo - 1) * 100).toFixed(2), edge: +((blendFhlU - 1 / fhlLo) * 100).toFixed(2), kelly: kellyPct(blendFhlU, fhlLo) }));
       }
 
       const chlCands = [];
@@ -791,10 +852,28 @@ window.HKJCEngine = (function () {
         hlaCands.push(scoreCand({ market: '客隊入球', marketType: 'HLA', side: 'UNDER', line: hlaLine, sel: `客隊細 Under ${hlaLine}`, odds: hlaLo, marketVig: hlaVig, prob: +(blendU * 100).toFixed(1), imp: +(100 / hlaLo).toFixed(1), ev: +((blendU * hlaLo - 1) * 100).toFixed(2), edge: +((blendU - 1 / hlaLo) * 100).toFixed(2), kelly: kellyPct(blendU, hlaLo) }));
       }
 
+      // v4.0 Extra HKJC Market: FTS (第一隊入球)
+      const ftsCands = [];
+      const ftsH = safeFloat(r.FTS_H), ftsA = safeFloat(r.FTS_A), ftsN = safeFloat(r.FTS_N);
+      const ftsVig = (ftsH && ftsA && ftsN) ? +calcOverround([ftsH, ftsA, ftsN]).toFixed(1) : 0;
+      if (ftsVig > 0) {
+        const ftsShin = devigShin([ftsH, ftsA, ftsN]);
+        const p00 = Math.max(0.01, Math.min(0.45, dcMat[0][0]));
+        const lamTot = Math.max(0.1, dc.lh + dc.la);
+        const dcFts = [(1 - p00) * (dc.lh / lamTot), (1 - p00) * (dc.la / lamTot), p00];
+        const ftsGeo = [0, 1, 2].map((i) => Math.exp(0.62 * Math.log(Math.max(eps, ftsShin[i])) + 0.38 * Math.log(Math.max(eps, dcFts[i]))));
+        const ftsSum = ftsGeo.reduce((a, b) => a + b, 0);
+        const ftsP = ftsGeo.map((x) => x / ftsSum);
+        [['首隊入球 主隊 FTS-H', ftsH, 0, 'H'], ['首隊入球 客隊 FTS-A', ftsA, 1, 'A'], ['首隊入球 無入球 FTS-N', ftsN, 2, 'N']].forEach(([sel, od, idx, side]) => {
+          const pm = ftsP[idx], pr = 1 / od;
+          ftsCands.push(scoreCand({ market: '第一隊入球', marketType: 'FTS', side, line: 0, sel, odds: od, marketVig: ftsVig, prob: +(pm * 100).toFixed(1), imp: +(pr * 100).toFixed(1), ev: +((pm * od - 1) * 100).toFixed(2), edge: +((pm - pr) * 100).toFixed(2), kelly: kellyPct(pm, od) }));
+        });
+      }
+
       // Rank by risk-adjusted qualityScore (eligible steady bets ALWAYS beat disqualified longshots)
       cands.sort((a, b) => b.qualityScore - a.qualityScore);
       const teamGoalCands = [...hlhCands, ...hlaCands].sort((a, b) => b.qualityScore - a.qualityScore);
-      const allCands = [...cands, ...fhaCands, ...chlCands, ...hhaCands, ...teamGoalCands].sort((a, b) => b.qualityScore - a.qualityScore);
+      const allCands = [...cands, ...fhaCands, ...fhlCands, ...chlCands, ...hhaCands, ...teamGoalCands, ...ftsCands].sort((a, b) => b.qualityScore - a.qualityScore);
       const bestBet = cands[0];
       const isValue = Boolean(bestBet && bestBet.eligible && bestBet.ev >= MIN_EV_PCT && bestBet.edge >= MIN_EDGE_PCT && bestBet.ev <= 18.0);
 
@@ -835,9 +914,9 @@ window.HKJCEngine = (function () {
         away: r.AwayTeam,
         kickoff: (r.KickOffTime || '').slice(0, 16).replace('T', ' '),
         had: [hadH, hadD, hadA],
-        hadVig, hdcLine, hdcVig, hilLine, hilVig, fhaVig, chlLine, chlVig, hhaLine, hhaVig, hlhLine, hlaLine, expectedCorners, bestVigMarket,
+        hadVig, hdcLine, hdcVig, hilLine, hilVig, fhaVig, fhlLine, fhlVig, ftsVig, chlLine, chlVig, hhaLine, hhaVig, hlhLine, hlaLine, expectedCorners, bestVigMarket,
         earlyHad, deltaH, deltaA, steam,
-        hp, ap,
+        hp, ap, intel,
         models: {
           shin: shin.map((x) => +(x * 100).toFixed(1)),
           dc: dc.probs.map((x) => +(x * 100).toFixed(1)),
@@ -851,7 +930,7 @@ window.HKJCEngine = (function () {
         },
         dc, primary, lean, tier, consensus, agree, uncertainty, isValue,
         directionConflict, conflictNote,
-        bestBet, candidates: cands.slice(0, 5), fhaCandidates: fhaCands, chlCandidates: chlCands, hhaCandidates: hhaCands, teamGoalCandidates: teamGoalCands, allCandidates: allCands,
+        bestBet, candidates: cands.slice(0, 5), fhaCandidates: fhaCands, fhlCandidates: fhlCands, ftsCandidates: ftsCands, chlCandidates: chlCands, hhaCandidates: hhaCands, teamGoalCandidates: teamGoalCands, allCandidates: allCands,
         fundDiffH,
       };
       const extAi = aiOverlay && aiOverlay[mObj.id];
@@ -1207,18 +1286,29 @@ window.HKJCEngine = (function () {
     return blended.map((x) => x / s);
   }
 
-  /* ==================== v2.0 LIVE ESPN INJURY / LINEUP INTEL ==================== */
+  /* ==================== v4.0 LIVE ESPN INJURY / INTL ODDS / LAST-5 INTEL ==================== */
   const ESPN_SLUGS = {
     '歐洲聯賽冠軍盃': 'uefa.champions', '歐霸盃': 'uefa.europa', '歐洲協會聯賽': 'uefa.europa.conf',
-    '英格蘭超級聯賽': 'eng.1', '英格蘭冠軍聯賽': 'eng.2', '西班牙甲組聯賽': 'esp.1',
-    '德國甲組聯賽': 'ger.1', '意大利甲組聯賽': 'ita.1', '法國甲組聯賽': 'fra.1',
+    '歐洲國家盃外圍賽': 'fifa.worldq.uefa', '世界盃歐洲區外圍賽': 'fifa.worldq.uefa',
+    '英格蘭超級聯賽': 'eng.1', '英格蘭冠軍聯賽': 'eng.2', '英格蘭甲組聯賽': 'eng.3', '英格蘭乙組聯賽': 'eng.4',
+    '英格蘭足總盃': 'eng.fa', '英格蘭聯賽盃': 'eng.league_cup', '英格蘭錦標賽': 'eng.trophy',
+    '西班牙甲組聯賽': 'esp.1', '西班牙乙組聯賽': 'esp.2', '西班牙盃': 'esp.copa_del_rey',
+    '德國甲組聯賽': 'ger.1', '德國乙組聯賽': 'ger.2', '德國盃': 'ger.dfb_pokal',
+    '意大利甲組聯賽': 'ita.1', '意大利乙組聯賽': 'ita.2', '意大利盃': 'ita.coppa_italia',
+    '法國甲組聯賽': 'fra.1', '法國乙組聯賽': 'fra.2', '法國盃': 'fra.coupe_de_france',
     '荷蘭甲組聯賽': 'ned.1', '葡萄牙超級聯賽': 'por.1', '土耳其超級聯賽': 'tur.1',
-    '亞冠精英盃': 'afc.champions', '日本職業聯賽': 'jpn.1',
+    '蘇格蘭超級聯賽': 'sco.1', '比利時甲組聯賽': 'bel.1', '挪威超級聯賽': 'nor.1',
+    '瑞典超級聯賽': 'swe.1', '丹麥超級聯賽': 'den.1', '奧地利甲組聯賽': 'aut.1',
+    '瑞士超級聯賽': 'sui.1', '希臘超級聯賽': 'gre.1', '捷克甲組聯賽': 'cze.1', '羅馬尼亞甲組聯賽': 'rou.1',
+    '亞冠精英盃': 'afc.champions', '亞洲聯賽冠軍盃': 'afc.champions',
+    '日本職業聯賽': 'jpn.1', '中國超級聯賽': 'chn.1', '澳洲職業聯賽': 'aus.1', '沙特職業聯賽': 'ksa.1',
+    '美國職業聯賽': 'usa.1', '墨西哥超級聯賽': 'mex.1', '巴西甲組聯賽': 'bra.1', '阿根廷甲組聯賽': 'arg.1',
+    '南美自由盃': 'conmebol.libertadores', '中北美洲冠軍盃': 'concacaf.champions',
   };
 
   async function fetchMatchInjuryIntel(match) {
     const slug = ESPN_SLUGS[match.tournament];
-    if (!slug) return { ok: false, note: '此聯賽暫無 ESPN 公開陣容傷停源，建議臨場留意馬會賠率異動。' };
+    if (!slug) return { ok: false, note: '此聯賽暫無 ESPN 公開情報源，建議臨場留意馬會賠率異動。' };
     const dMatch = String(match.kickoff || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
     const ymd = dMatch ? (dMatch[1] + dMatch[2] + dMatch[3]) : '';
     const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard${ymd ? '?dates=' + ymd : ''}`;
@@ -1249,11 +1339,67 @@ window.HKJCEngine = (function () {
           }
         }
         const headlines = (sj.news && sj.news.articles || []).slice(0, 2).map((a) => a.headline).filter(Boolean);
+
+        // Extract international sharp odds (DraftKings / bet365)
+        let intlOdds = null;
+        const oddsArr = Array.isArray(sj.odds) ? sj.odds : [];
+        if (oddsArr.length) {
+          const chosen = oddsArr.find((o) => /draftkings|bet365|pinnacle/i.test((o.provider && o.provider.name) || '')) || oddsArr[0];
+          const hDec = americanToDec(chosen.homeTeamOdds && chosen.homeTeamOdds.moneyLine);
+          const dDec = americanToDec(chosen.drawOdds && chosen.drawOdds.moneyLine);
+          const aDec = americanToDec(chosen.awayTeamOdds && chosen.awayTeamOdds.moneyLine);
+          const ouLine = chosen.overUnder != null ? Number(chosen.overUnder) : null;
+          const overDec = americanToDec(chosen.overOdds);
+          const underDec = americanToDec(chosen.underOdds);
+          intlOdds = { provider: (chosen.provider && chosen.provider.name) || 'International' };
+          if (hDec && dDec && aDec) {
+            const tot = 1 / hDec + 1 / dDec + 1 / aDec;
+            Object.assign(intlOdds, { h: hDec, d: dDec, a: aDec, pH: +(1 / hDec / tot).toFixed(4), pD: +(1 / dDec / tot).toFixed(4), pA: +(1 / aDec / tot).toFixed(4), overround: +((tot - 1) * 100).toFixed(2) });
+          }
+          if (ouLine != null && overDec && underDec) {
+            const totOu = 1 / overDec + 1 / underDec;
+            Object.assign(intlOdds, { ouLine, overDec, underDec, pOver: +(1 / overDec / totOu).toFixed(4), pUnder: +(1 / underDec / totOu).toFixed(4) });
+          }
+          if (!intlOdds.h && intlOdds.ouLine == null) intlOdds = null;
+        }
+
+        // Extract lastFiveGames form & goals
+        let lastFive = null;
+        if (Array.isArray(sj.lastFiveGames) && sj.lastFiveGames.length >= 2) {
+          const parseL5 = (entry) => {
+            const seq = [];
+            let gf = 0, ga = 0, cnt = 0;
+            for (const e of (entry.events || []).slice(0, 5)) {
+              const r = String(e.gameResult || '').toUpperCase();
+              if (r === 'W' || r === 'D' || r === 'L') seq.push(r);
+              const mSc = String(e.score || '').match(/^\s*(\d+)\s*[-:]\s*(\d+)/);
+              if (mSc) {
+                const s1 = +mSc[1], s2 = +mSc[2];
+                if (r === 'W') { gf += Math.max(s1, s2); ga += Math.min(s1, s2); }
+                else if (r === 'L') { gf += Math.min(s1, s2); ga += Math.max(s1, s2); }
+                else { gf += s1; ga += s2; }
+                cnt++;
+              }
+            }
+            return { team: (entry.team && entry.team.displayName) || '', str: seq.join(''), avgGf: cnt ? +(gf / cnt).toFixed(2) : null, avgGa: cnt ? +(ga / cnt).toFixed(2) : null };
+          };
+          const a1 = parseL5(sj.lastFiveGames[0]);
+          const a2 = parseL5(sj.lastFiveGames[1]);
+          const isFirstHome = norm(a1.team).includes(hEn) || hEn.includes(norm(a1.team));
+          const hf = isFirstHome ? a1 : a2;
+          const af = isFirstHome ? a2 : a1;
+          lastFive = { homeStr: hf.str, awayStr: af.str, homeAvgGf: hf.avgGf, homeAvgGa: hf.avgGa, awayAvgGf: af.avgGf, awayAvgGa: af.avgGa };
+        }
+
         return {
           ok: true, found: true, venue,
           injuries: items,
           headlines,
-          note: items.length ? `偵測到 ${items.length} 條傷停名單，落注前請留意主力缺陣！` : 'ESPN 目前未錄得重大新增傷停報告，建議開賽前 1 小時再覆核正選。'
+          intlOdds,
+          lastFive,
+          note: items.length
+            ? `偵測到 ${items.length} 條傷停名單，已同步國際莊家賠率與近5場真實戰績！`
+            : '已成功拉取 ESPN 國際莊家賠率、近5場戰績及新聞情報，暫無重大新增傷停報告。'
         };
       }
       return { ok: true, found: true, injuries: [], headlines: [], note: `已找到賽事 ${ev.shortName || ev.name}，暫未有公開傷停明細。` };
@@ -1492,6 +1638,9 @@ window.HKJCEngine = (function () {
       expected_goals: { home: match.dc.lh, away: match.dc.la, total: match.dc.totalGoals, top_scores: match.dc.topScores },
       expected_corners: match.expectedCorners,
       odds_timeline: tlSummary,
+      intl_odds: match.intel && match.intel.intlOdds ? match.intel.intlOdds : null,
+      last_five_real: match.intel && match.intel.lastFive ? match.intel.lastFive : null,
+      news_injuries: match.intel ? { injuries: match.intel.injuries || [], news: match.intel.news || [], riskFlags: match.intel.riskFlags || [] } : null,
       top_ev_markets: (match.allCandidates || match.candidates || []).slice(0, 8).map((c) => `${c.sel} @ ${c.odds} (勝率${c.prob}%, EV ${c.ev}%, 水${c.marketVig}%)`),
     };
 
