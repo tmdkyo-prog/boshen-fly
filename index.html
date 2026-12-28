@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>波神帶你飛 PRO v5.1 · 馬會足球量化戰情終端 (Grok AI)</title>
+  <title>波神帶你飛 PRO v5.2 · 馬會足球量化戰情終端 (Grok AI)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;600;700&family=Fira+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -707,7 +707,7 @@
       </div>
       <div style="min-width:0;">
         <div style="font-size:14.5px;font-weight:800;color:var(--outline);letter-spacing:0.2px;">BOSHENFLY</div>
-        <div style="font-size:10.5px;font-weight:700;color:var(--grass-dark);font-family:var(--font-mono);">PRO v5.1 · GROK AI</div>
+        <div style="font-size:10.5px;font-weight:700;color:var(--grass-dark);font-family:var(--font-mono);">PRO v5.2 · GROK AI</div>
       </div>
     </div>
 
@@ -764,7 +764,7 @@
         <div style="min-width:0;flex:1;">
           <div class="hero-title-row">
             <h1 class="hero-title">波神帶你飛</h1>
-            <span class="pill-tag">v5.1 PRO · GROK</span>
+            <span class="pill-tag">v5.2 PRO · GROK</span>
           </div>
           <div class="status-pill" id="syncStatusPill">
             <span class="dot-live"></span>
@@ -969,11 +969,11 @@
 
   <input type="file" id="browserFileInput" accept=".csv,text/csv" style="display:none;" />
   <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none;" />
-  <script src="engine.js?v=5.1"></script>
-  <script src="sim_bet.js?v=5.1"></script>
-  <script src="share_card.js?v=5.1"></script>
-  <script src="hkjc_scraper.js?v=5.1"></script>
-  <script src="expert_agent.js?v=5.1"></script>
+  <script src="engine.js?v=5.2"></script>
+  <script src="sim_bet.js?v=5.2"></script>
+  <script src="share_card.js?v=5.2"></script>
+  <script src="hkjc_scraper.js?v=5.2"></script>
+  <script src="expert_agent.js?v=5.2"></script>
   <script>
     const E = window.HKJCEngine;
     const S = window.HKJCSimBet;
@@ -3639,7 +3639,7 @@
     async function runAutoSettleNow() {
       const btn = document.getElementById('btnAutoSettle');
       if (btn) { btn.disabled = true; btn.textContent = '⏳ 拉取賽果中...'; }
-      setStatus('⚖️ 正在檢查雲端完場賽果、馬會 CSV 與 ESPN...', 'running');
+      setStatus('⚖️ 正在檢查雲端完場賽果、馬會 CSV、47國 ESPN 與 Grok 實時查賽果...', 'running');
       try {
         const res = await S.autoSettlePendingBets(LAST_RAW_ROWS, RECENT_RESULTS);
         updatePendingBadge();
@@ -3790,7 +3790,7 @@
       return `
         <div class="set-card" style="border-color:rgba(56,189,248,0.45);">
           <div class="set-title">⚡ Grok (xAI) AI 引擎設定（支援實時 X / 網頁搜查傷停正選）</div>
-          <p class="set-desc">你的 Grok API Key 僅儲存於本機瀏覽器 <code>localStorage</code>，絕不上傳。支援全日焦點點評、單場「問波神」、走地即場拆局及專家首席風控復盤；開啟實時搜查後可自動查最新 X / 網頁臨場傷停與正選！</p>
+          <p class="set-desc">你的 Grok API Key 僅儲存於本機瀏覽器 <code>localStorage</code>，絕不上傳。支援全日焦點點評、單場「問波神」、走地即場拆局、專家復盤，以及<b>自動搜尋 ESPN 覆蓋唔到嘅冷門聯賽完場賽果並即時結算</b>！</p>
 
           <label class="field-label">AI 分析引擎優先次序</label>
           <div class="chips" style="margin-bottom:8px;">

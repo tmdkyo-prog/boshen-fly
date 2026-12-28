@@ -820,6 +820,52 @@ window.HKJCSimBet = (function () {
       }
     }
 
+    // Step 3: v5.2 Grok Live Web/X Result Lookup for ANY remaining overdue unsettled matches (covers non-ESPN leagues, HT & corners!)
+    const nowMs = Date.now();
+    const parseKoMs = (ko) => {
+      if (!ko) return NaN;
+      const s = String(ko).trim().replace(' ', 'T');
+      return Date.parse(s.includes('+') || s.endsWith('Z') ? s : (s.length === 16 ? s + ':00+08:00' : s + '+08:00'));
+    };
+    const overdueForGrok = collectPendingMatchItems(st).filter(({ bet, leg }) => {
+      const target = leg || bet;
+      const ko = parseKoMs(target.kickoff);
+      return !isFinite(ko) || nowMs >= ko + 105 * 60000;
+    });
+    if (overdueForGrok.length && E.lookupScoresWithGrok && E.getAiProviderConfig && E.getAiProviderConfig().xaiKey) {
+      try {
+        const grokResults = await E.lookupScoresWithGrok(overdueForGrok.map(({ bet, leg }) => (leg || bet)));
+        if (grokResults && grokResults.length) {
+          for (const { bet, leg } of overdueForGrok) {
+            if (bet.status !== 'PENDING') continue;
+            const target = leg || bet;
+            if (leg && leg.status !== 'PENDING') continue;
+            const hit = grokResults.find((ev) =>
+              (ev.frontEndId && ev.frontEndId === target.frontEndId) ||
+              (teamMatch(ev.home, target.homeEn, target.home) && teamMatch(ev.away, target.awayEn, target.away))
+            );
+            if (!hit) continue;
+            const isHt = target.marketType === 'FHA' || target.marketType === 'FHL';
+            const isChl = target.marketType === 'CHL';
+            const gH = isHt ? hit.htH : (isChl ? hit.hc : hit.hg);
+            const gA = isHt ? hit.htA : (isChl ? hit.ac : hit.ag);
+            if (gH == null || gA == null || !isFinite(gH) || !isFinite(gA)) continue;
+            const suffix = isHt ? '半場' : (isChl ? '角球' : '');
+            if (leg) {
+              const res = evaluateLegResult(leg, gH, gA);
+              leg.status = 'SETTLED'; leg.scoreStr = `${gH}-${gA}${suffix}`;
+              leg.factor = res.factor; leg.resultCode = res.code; leg.resultLabel = res.label; leg.settledBy = 'Grok 實時查賽果';
+              if (evaluateParlaySettlement(st, bet, 'Grok 實時查賽果自動結算')) settledBetIds.add(bet.betId);
+            } else {
+              applyScoreToSingleBet(st, bet, gH, gA, 'Grok 實時查賽果自動結算');
+              if (suffix) bet.scoreStr += suffix;
+              settledBetIds.add(bet.betId);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
     const now = new Date();
     const pad = (n) => String(n).padStart(2, '0');
     st.lastAutoSettleAt = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;

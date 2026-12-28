@@ -1145,6 +1145,71 @@ window.HKJCEngine = (function () {
     }
   }
 
+  async function lookupScoresWithGrok(overdueItems) {
+    const cfg = getAiProviderConfig();
+    if (!cfg.xaiKey || !Array.isArray(overdueItems) || !overdueItems.length) return [];
+    const unique = [];
+    const seen = new Set();
+    for (const it of overdueItems) {
+      const k = it.frontEndId || `${it.home}|${it.away}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      unique.push({
+        frontEndId: it.frontEndId || '',
+        tournament: it.tournament || '',
+        kickoff: it.kickoff || '',
+        home: it.home || '',
+        away: it.away || '',
+        homeEn: it.homeEn || it.home || '',
+        awayEn: it.awayEn || it.away || '',
+        needCorners: it.marketType === 'CHL',
+        needHalfTime: it.marketType === 'FHA' || it.marketType === 'FHL',
+      });
+      if (unique.length >= 8) break;
+    }
+    if (!unique.length) return [];
+
+    const prompt =
+      '你是專業足球賽果核對系統（嚴格跟隨香港賽馬會 HKJC 規則：只計 90 分鐘法定時間及補時比數，不計加時或十二碼）。\n' +
+      '請使用實時網頁與 X 搜尋以下已開波超過 105 分鐘賽事的官方完場比數。\n' +
+      '嚴格規則：\n' +
+      '1. 只有從可靠體育來源（Flashscore/Sofascore/ESPN/HKJC/官方球隊）100% 確認已完場（Full Time）才設 finished: true；如未完場、延期或未能確認，務必設 finished: false，嚴禁猜測！\n' +
+      '2. 只輸出純 JSON 物件（不要 markdown），格式：\n' +
+      '{"results":[{"frontEndId":"...","homeEn":"...","awayEn":"...","finished":true,"hg":2,"ag":1,"htH":1,"htA":0,"hc":null,"ac":null}]}\n' +
+      '待查賽事：\n' + JSON.stringify(unique);
+
+    const gRes = await callGrokCompletion(prompt, {
+      liveSearch: true,
+      temperature: 0.05,
+      maxTokens: 1200,
+    });
+    if (!gRes.ok || !gRes.text) return [];
+    try {
+      const parsed = extractJson(gRes.text);
+      const out = [];
+      for (const rec of (parsed.results || [])) {
+        if (!rec || !rec.finished) continue;
+        const hg = parseInt(rec.hg, 10), ag = parseInt(rec.ag, 10);
+        if (!isFinite(hg) || !isFinite(ag) || hg < 0 || ag < 0 || hg > 25 || ag > 25) continue;
+        const htH = rec.htH != null && isFinite(parseInt(rec.htH, 10)) ? parseInt(rec.htH, 10) : null;
+        const htA = rec.htA != null && isFinite(parseInt(rec.htA, 10)) ? parseInt(rec.htA, 10) : null;
+        const hc = rec.hc != null && isFinite(parseInt(rec.hc, 10)) ? parseInt(rec.hc, 10) : null;
+        const ac = rec.ac != null && isFinite(parseInt(rec.ac, 10)) ? parseInt(rec.ac, 10) : null;
+        const orig = unique.find((u) => (rec.frontEndId && u.frontEndId === rec.frontEndId)) || {};
+        out.push({
+          frontEndId: String(rec.frontEndId || orig.frontEndId || ''),
+          slug: 'grok_ai',
+          home: rec.homeEn || orig.homeEn || orig.home || '',
+          away: rec.awayEn || orig.awayEn || orig.away || '',
+          hg, ag, htH, htA, hc, ac,
+        });
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
+
   async function callOpenRouterCompletion(prompt, opts = {}) {
     const cfg = getAiProviderConfig();
     const apiKey = (opts.orKey || cfg.orKey || '').trim();
@@ -2177,7 +2242,7 @@ window.HKJCEngine = (function () {
 
   return {
     b64DecodeUtf8, getPref, setPref, saveFile, readFile, readBundledAsset, nativeHttp,
-    getAiProviderConfig, hasAnyAiKey, testGrokConnection, callGrokCompletion, callPreferredAi,
+    getAiProviderConfig, hasAnyAiKey, testGrokConnection, callGrokCompletion, callPreferredAi, lookupScoresWithGrok,
     parseCsv, analyzeAll, analyzeInPlayMatch, askBoshenInPlay, buildOverview, getQuotaState, checkOpenRouterQuota,
     runOpenRouterAnalysis, pullFromDriveUrl,
     recordOddsTimeline, getMatchTimeline, ingestOddsHistoryCsv, buildSteamRadar,

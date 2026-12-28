@@ -339,10 +339,11 @@ window.BoshenExpert = (function () {
         (teamMatch(ev.home, item.homeEn, item.home) && teamMatch(ev.away, item.awayEn, item.away))
       );
       if (hit) {
+        const srcPrefix = hit.slug === 'grok_ai' ? 'Grok 實時查賽果' : '雲端';
         if (isHt) {
-          if (hit.htH != null && hit.htA != null) return { hg: hit.htH, ag: hit.htA, src: '雲端半場賽果' };
+          if (hit.htH != null && hit.htA != null) return { hg: hit.htH, ag: hit.htA, src: `${srcPrefix}半場賽果` };
         } else {
-          return { hg: hit.hg, ag: hit.ag, src: '雲端完場賽果' };
+          return { hg: hit.hg, ag: hit.ag, src: `${srcPrefix}完場賽果` };
         }
       }
     }
@@ -678,8 +679,37 @@ window.BoshenExpert = (function () {
         }
       } catch (_) {}
     }
-    if (!espnResults.length) return [];
-    return settlePending(ledger, [], espnResults);
+    let settledFromEspn = [];
+    if (espnResults.length) {
+      settledFromEspn = settlePending(ledger, [], espnResults);
+    }
+
+    // Step 3: v5.2 Grok Live Web/X Result Lookup for any remaining overdue Expert bets/legs (non-ESPN leagues!)
+    const stillOverdue = [];
+    for (const b of ledger.bets) {
+      if (b.status !== 'PENDING') continue;
+      if (b.betType === 'PARLAY') {
+        for (const leg of (b.legs || [])) {
+          if (leg.status === 'PENDING') {
+            const ko = parseKickoffMs(leg.kickoff);
+            if (!isFinite(ko) || nowMs >= ko + 105 * 60000) stillOverdue.push(leg);
+          }
+        }
+      } else {
+        const ko = parseKickoffMs(b.kickoff);
+        if (!isFinite(ko) || nowMs >= ko + 105 * 60000) stillOverdue.push(b);
+      }
+    }
+    if (stillOverdue.length && E.lookupScoresWithGrok && E.getAiProviderConfig && E.getAiProviderConfig().xaiKey) {
+      try {
+        const grokResults = await E.lookupScoresWithGrok(stillOverdue);
+        if (grokResults && grokResults.length) {
+          const settledGrok = settlePending(ledger, [], grokResults);
+          if (settledGrok.length) settledFromEspn = settledFromEspn.concat(settledGrok);
+        }
+      } catch (_) {}
+    }
+    return settledFromEspn;
   }
 
   function setRiskProfile(profileKey) {

@@ -573,6 +573,131 @@ def build_bet_reflection(bet):
     return f"{mt_lbl}未能命中，納入盤口及聯賽統計以優化下輪篩選。"
 
 
+def _parse_kickoff_dt(ko_str):
+    if not ko_str:
+        return None
+    s = str(ko_str).strip().replace(" ", "T")
+    if "+" not in s and not s.endswith("Z"):
+        s = (s + ":00+08:00") if len(s) == 16 else (s + "+08:00")
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def grok_lookup_overdue_results(ledger, now_hkt):
+    """Use xAI Grok (web_search + x_search) to find official 90m/HT scores for overdue unsettled matches."""
+    xai_key = os.environ.get("XAI_API_KEY", "").strip()
+    if not xai_key:
+        return []
+    xai_model = os.environ.get("XAI_MODEL", "").strip() or "grok-4-fast"
+
+    overdue_by_fid = {}
+    for b in ledger.get("bets") or []:
+        if b.get("status") != "PENDING":
+            continue
+        items = (b.get("legs") or []) if b.get("betType") == "PARLAY" else [b]
+        for it in items:
+            if it.get("status") == "SETTLED":
+                continue
+            ko_dt = _parse_kickoff_dt(it.get("kickoff"))
+            if ko_dt and (now_hkt - ko_dt).total_seconds() < 108 * 60:
+                continue
+            fid = it.get("frontEndId") or f"{it.get('home')}|{it.get('away')}"
+            if fid not in overdue_by_fid:
+                overdue_by_fid[fid] = {
+                    "frontEndId": it.get("frontEndId") or "",
+                    "tournament": it.get("tournament") or "",
+                    "kickoff": it.get("kickoff") or "",
+                    "home": it.get("home") or "",
+                    "away": it.get("away") or "",
+                    "homeEn": it.get("homeEn") or it.get("home") or "",
+                    "awayEn": it.get("awayEn") or it.get("away") or "",
+                }
+            if len(overdue_by_fid) >= 10:
+                break
+
+    if not overdue_by_fid:
+        return []
+
+    query_list = list(overdue_by_fid.values())
+    prompt = (
+        "你是專業足球賽果核對系統（依香港賽馬會 HKJC 規則：只計 90 分鐘法定時間及補時比數，不計加時或十二碼）。\n"
+        "請用實時網頁與 X 搜尋以下已開賽超過 110 分鐘賽事的官方完場比數。\n"
+        "嚴格規則：\n"
+        "1. 只有從可靠體育來源（Flashscore/Sofascore/ESPN/HKJC/官方球隊）100% 確認已完場（Full Time）才設 finished: true；如未完場、延期、腰斬或找不到確切比數，務必設 finished: false，切勿猜測！\n"
+        "2. 只輸出純 JSON 物件（不要 markdown），格式：\n"
+        '{"results":[{"frontEndId":"...","homeEn":"...","awayEn":"...","finished":true,"hg":2,"ag":1,"htH":1,"htA":0,"hc":null,"ac":null}]}\n'
+        "待查賽事：\n" + json.dumps(query_list, ensure_ascii=False)
+    )
+    payload = json.dumps({
+        "model": xai_model,
+        "input": [{"role": "user", "content": prompt}],
+        "tools": [{"type": "web_search"}, {"type": "x_search"}],
+        "temperature": 0.05,
+    }).encode("utf-8")
+
+    try:
+        req = urllib.request.Request(
+            "https://api.x.ai/v1/responses",
+            data=payload,
+            headers={"Authorization": f"Bearer {xai_key}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=28) as resp:
+            js = json.loads(resp.read().decode("utf-8"))
+        txt = js.get("output_text") or ""
+        if not txt and isinstance(js.get("output"), list):
+            txt = "\n".join(
+                seg.get("text", "")
+                for item in js["output"]
+                for seg in (item.get("content") or [])
+                if isinstance(seg, dict)
+            )
+        a, b = txt.find("{"), txt.rfind("}")
+        if a < 0 or b <= a:
+            return []
+        parsed = json.loads(txt[a:b + 1])
+        out = []
+        ymd = now_hkt.strftime("%Y%m%d")
+        for rec in (parsed.get("results") or []):
+            if not rec.get("finished"):
+                continue
+            try:
+                hg = int(rec["hg"])
+                ag = int(rec["ag"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if hg < 0 or ag < 0 or hg > 25 or ag > 25:
+                continue
+            fid = str(rec.get("frontEndId") or "")
+            orig = overdue_by_fid.get(fid) or {}
+            ht_h = int(rec["htH"]) if rec.get("htH") is not None and str(rec["htH"]).isdigit() else None
+            ht_a = int(rec["htA"]) if rec.get("htA") is not None and str(rec["htA"]).isdigit() else None
+            hc = int(rec["hc"]) if rec.get("hc") is not None and str(rec["hc"]).isdigit() else None
+            ac = int(rec["ac"]) if rec.get("ac") is not None and str(rec["ac"]).isdigit() else None
+            h_name = rec.get("homeEn") or orig.get("homeEn") or orig.get("home") or ""
+            a_name = rec.get("awayEn") or orig.get("awayEn") or orig.get("away") or ""
+            out.append({
+                "key": f"grok|{fid or (h_name + '|' + a_name)}",
+                "frontEndId": fid,
+                "slug": "grok_ai",
+                "ymd": ymd,
+                "home": h_name,
+                "away": a_name,
+                "hg": hg,
+                "ag": ag,
+                "htH": ht_h,
+                "htA": ht_a,
+                "hc": hc,
+                "ac": ac,
+            })
+        return out
+    except Exception as e:
+        print(f"Grok overdue score lookup skipped: {e}")
+        return []
+
+
 def lookup_score(item, by_id, recent_results):
     is_ht = item["marketType"] in ("FHA", "FHL")
     if not is_ht and item.get("frontEndId") in by_id:
@@ -580,11 +705,12 @@ def lookup_score(item, by_id, recent_results):
         return hg, ag, "馬會 CSV"
     hit = next((ev for ev in recent_results if (ev.get("frontEndId") and ev.get("frontEndId") == item.get("frontEndId")) or (team_match(ev.get("home"), item.get("homeEn"), item.get("home")) and team_match(ev.get("away"), item.get("awayEn"), item.get("away")))), None)
     if hit:
+        src_prefix = "Grok 實時查賽果" if hit.get("slug") == "grok_ai" else "雲端"
         if is_ht:
             if hit.get("htH") is not None and hit.get("htA") is not None:
-                return int(hit["htH"]), int(hit["htA"]), "雲端半場賽果"
+                return int(hit["htH"]), int(hit["htA"]), f"{src_prefix}半場賽果"
         else:
-            return int(hit["hg"]), int(hit["ag"]), "雲端完場賽果"
+            return int(hit["hg"]), int(hit["ag"]), f"{src_prefix}完場賽果"
     return None, None, None
 
 
@@ -1432,14 +1558,38 @@ def main():
 
     update_clv(ledger, csv_rows)
     settled_now = settle_pending(ledger, csv_rows, recent_results, ts)
+
+    # v5.2 Grok Live Web/X Result Lookup for any remaining overdue unsettled bets (e.g. non-ESPN leagues!)
+    grok_found = grok_lookup_overdue_results(ledger, now_hkt)
+    if grok_found:
+        existing_keys = {ev.get("key") for ev in recent_results if ev.get("key")}
+        added_shared = False
+        for gf in grok_found:
+            if gf["key"] not in existing_keys:
+                recent_results.insert(0, gf)
+                existing_keys.add(gf["key"])
+                added_shared = True
+        if added_shared:
+            try:
+                RESULTS_PATH.write_text(json.dumps({
+                    "updated_at_hkt": ts,
+                    "count": len(recent_results[:500]),
+                    "results": recent_results[:500],
+                }, ensure_ascii=False), encoding="utf-8")
+            except Exception:
+                pass
+        settled_grok = settle_pending(ledger, csv_rows, recent_results, ts)
+        if settled_grok:
+            settled_now.extend(settled_grok)
+
     reflect_and_evolve(ledger, settled_now, ts)
     placed_now = scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts, intel_map)
 
-    ledger["version"] = "4.0"
-    ledger["name"] = "波神自主投注專家 AI v4.0 (8大模型·全球情報·高頻單/多串)"
+    ledger["version"] = "5.2"
+    ledger["name"] = "波神自主投注專家 AI v5.2 (8大模型·Grok實時查賽果＆傷停)"
     ledger["updatedAt"] = ts
     LEDGER_PATH.write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"AutoExpert v4.0 done: settled {len(settled_now)}, placed {placed_now}, intel {len(intel_map)}, cash HK${ledger['cash']}")
+    print(f"AutoExpert v5.2 done: settled {len(settled_now)} (grok_scores={len(grok_found)}), placed {placed_now}, intel {len(intel_map)}, cash HK${ledger['cash']}")
 
 
 if __name__ == "__main__":
