@@ -217,11 +217,97 @@ $script:Timer.Add_Tick({ Invoke-BackgroundCheck -Manual $false })
 $script:Timer.Start()
 
 # Initial check & open standalone app window
+# Start lightweight localhost-only (127.0.0.1:18923) CORS bridge for Grok (xAI) API
+$proxyRunspace = [runspacefactory]::CreateRunspace()
+$proxyRunspace.Open()
+$proxyPs = [powershell]::Create()
+$proxyPs.Runspace = $proxyRunspace
+[void]$proxyPs.AddScript({
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $listener = New-Object System.Net.HttpListener
+  $listener.Prefixes.Add("http://127.0.0.1:18923/")
+  try { $listener.Start() } catch { return }
+  while ($listener.IsListening) {
+    try {
+      $ctx = $listener.GetContext()
+      $req = $ctx.Request
+      $resp = $ctx.Response
+      $resp.Headers.Add("Access-Control-Allow-Origin", "*")
+      $resp.Headers.Add("Access-Control-Allow-Headers", "Authorization, Content-Type")
+      $resp.Headers.Add("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+      if ($req.HttpMethod -eq "OPTIONS") {
+        $resp.StatusCode = 204
+        $resp.Close()
+        continue
+      }
+      $path = $req.Url.AbsolutePath
+      if ($path -eq "/health") {
+        $buf = [Text.Encoding]::UTF8.GetBytes('{"ok":true,"proxy":"boshen-tray-v5.1"}')
+        $resp.ContentType = "application/json; charset=utf-8"
+        $resp.StatusCode = 200
+        $resp.OutputStream.Write($buf, 0, $buf.Length)
+        $resp.Close()
+        continue
+      }
+      if (-not $path.StartsWith("/xai/")) {
+        $resp.StatusCode = 404
+        $resp.Close()
+        continue
+      }
+      $targetUrl = "https://api.x.ai/" + $path.Substring(5) + $req.Url.Query
+      $hreq = [System.Net.HttpWebRequest]::Create($targetUrl)
+      $hreq.Method = $req.HttpMethod
+      $hreq.Timeout = 45000
+      $authHdr = $req.Headers["Authorization"]
+      if ($authHdr) { $hreq.Headers["Authorization"] = $authHdr }
+      if ($req.HttpMethod -eq "POST") {
+        $hreq.ContentType = "application/json; charset=utf-8"
+        $sr = New-Object System.IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8)
+        $bodyText = $sr.ReadToEnd()
+        $sr.Close()
+        $bodyBytes = [Text.Encoding]::UTF8.GetBytes($bodyText)
+        $hreq.ContentLength = $bodyBytes.Length
+        $rs = $hreq.GetRequestStream()
+        $rs.Write($bodyBytes, 0, $bodyBytes.Length)
+        $rs.Close()
+      }
+      $statusCode = 200
+      $outText = ""
+      try {
+        $hresp = $hreq.GetResponse()
+        $statusCode = [int]$hresp.StatusCode
+        $rsr = New-Object System.IO.StreamReader($hresp.GetResponseStream(), [Text.Encoding]::UTF8)
+        $outText = $rsr.ReadToEnd()
+        $rsr.Close()
+        $hresp.Close()
+      } catch [System.Net.WebException] {
+        if ($_.Exception.Response) {
+          $er = $_.Exception.Response
+          $statusCode = [int]$er.StatusCode
+          $esr = New-Object System.IO.StreamReader($er.GetResponseStream(), [Text.Encoding]::UTF8)
+          $outText = $esr.ReadToEnd()
+          $esr.Close()
+        } else {
+          $statusCode = 502
+          $outText = '{"error":"Proxy upstream network error"}'
+        }
+      }
+      $outBytes = [Text.Encoding]::UTF8.GetBytes($outText)
+      $resp.ContentType = "application/json; charset=utf-8"
+      $resp.StatusCode = $statusCode
+      $resp.OutputStream.Write($outBytes, 0, $outBytes.Length)
+      $resp.Close()
+    } catch { }
+  }
+})
+$null = $proxyPs.BeginInvoke()
+
 Invoke-BackgroundCheck -Manual $false
 if (-not $NoOpenOnStart) {
   Open-BoshenAppWindow
 }
-Show-TrayToast "波神帶你飛已啟動後台常駐" "即使關閉儀錶盤視窗，右下角系統托盤仍會每 $script:IntervalMins 分鐘自動監控賠率及專家結算！雙擊圖示隨時重開。"
+Show-TrayToast "波神帶你飛 v5.1 已啟動後台常駐" "已開啟右下角系統托盤監控及本機 Grok 無CORS轉發通道 (127.0.0.1:18923)！雙擊圖示隨時重開視窗。"
 
 [System.Windows.Forms.Application]::Run()
+try { $proxyPs.Stop(); $proxyPs.Dispose(); $proxyRunspace.Close() } catch {}
 $mutex.ReleaseMutex() | Out-Null

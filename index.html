@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>波神帶你飛 PRO v5.0 · 馬會足球量化戰情終端</title>
+  <title>波神帶你飛 PRO v5.1 · 馬會足球量化戰情終端 (Grok AI)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;600;700&family=Fira+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -707,7 +707,7 @@
       </div>
       <div style="min-width:0;">
         <div style="font-size:14.5px;font-weight:800;color:var(--outline);letter-spacing:0.2px;">BOSHENFLY</div>
-        <div style="font-size:10.5px;font-weight:700;color:var(--grass-dark);font-family:var(--font-mono);">PRO v5.0 · 量化終端</div>
+        <div style="font-size:10.5px;font-weight:700;color:var(--grass-dark);font-family:var(--font-mono);">PRO v5.1 · GROK AI</div>
       </div>
     </div>
 
@@ -764,7 +764,7 @@
         <div style="min-width:0;flex:1;">
           <div class="hero-title-row">
             <h1 class="hero-title">波神帶你飛</h1>
-            <span class="pill-tag">v5.0 PRO</span>
+            <span class="pill-tag">v5.1 PRO · GROK</span>
           </div>
           <div class="status-pill" id="syncStatusPill">
             <span class="dot-live"></span>
@@ -969,11 +969,11 @@
 
   <input type="file" id="browserFileInput" accept=".csv,text/csv" style="display:none;" />
   <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none;" />
-  <script src="engine.js?v=5.0"></script>
-  <script src="sim_bet.js?v=5.0"></script>
-  <script src="share_card.js?v=5.0"></script>
-  <script src="hkjc_scraper.js?v=5.0"></script>
-  <script src="expert_agent.js?v=5.0"></script>
+  <script src="engine.js?v=5.1"></script>
+  <script src="sim_bet.js?v=5.1"></script>
+  <script src="share_card.js?v=5.1"></script>
+  <script src="hkjc_scraper.js?v=5.1"></script>
+  <script src="expert_agent.js?v=5.1"></script>
   <script>
     const E = window.HKJCEngine;
     const S = window.HKJCSimBet;
@@ -1636,10 +1636,13 @@
         DAILY_OVERVIEW = E.buildOverview(MATCHES);
         AI_MODEL_LABEL = '內置量化引擎';
 
+        const hasAiKey = E.hasAnyAiKey ? E.hasAnyAiKey() : Boolean(E.getPref('openrouter_key', '').trim());
         const orKey = E.getPref('openrouter_key', '').trim();
-        if (runLlmIfKey && orKey) {
-          setProgress(true, 76, '③ 呼叫 OpenRouter 免費 AI (Nemotron) 生成焦點點評...', 3);
-          setStatus('OpenRouter AI 分析中...', 'running');
+        const aiCfg = E.getAiProviderConfig ? E.getAiProviderConfig() : {};
+        const aiName = (aiCfg.xaiKey && aiCfg.provider !== 'openrouter') ? `Grok (${aiCfg.xaiModel})` : 'OpenRouter 免費 AI';
+        if (runLlmIfKey && hasAiKey) {
+          setProgress(true, 76, `③ 呼叫 ${aiName} 生成焦點戰術與情報點評...`, 3);
+          setStatus(`${aiName} 分析中...`, 'running');
           const aiRes = await E.runOpenRouterAnalysis(MATCHES, CURRENT_CSV_NAME, orKey, false);
           if (aiRes.matches && Object.keys(aiRes.matches).length > 0) {
             MATCHES.forEach((m) => { if (aiRes.matches[m.id]) m.ai = aiRes.matches[m.id]; });
@@ -1649,7 +1652,7 @@
             AI_MODEL_LABEL = aiRes.model || '內置量化引擎';
           }
         } else {
-          AI_MODEL_LABEL = orKey ? '內置量化引擎 (點「AI點評」啟動)' : '內置量化引擎 (未設定 OpenRouter Key)';
+          AI_MODEL_LABEL = hasAiKey ? `內置量化引擎 (點「AI點評」啟動 ${aiName})` : '內置量化引擎 (未設定 Grok / OpenRouter Key)';
           setProgress(true, 78, '③ 已完成內置量化解說 & 賽後回測校準...', 3);
           await sleep(80);
         }
@@ -2030,13 +2033,13 @@
     async function askBoshenLiveNow() {
       const lv = CURRENT_LIVE_OBJ;
       if (!lv) return;
-      const orKey = E.getPref('openrouter_key', '').trim();
-      if (!orKey) {
-        showToast('請先到「⚙️ 設定」貼上 OpenRouter 免費 API Key 🐷');
+      if (!E.hasAnyAiKey || !E.hasAnyAiKey()) {
+        showToast('請先到「⚙️ 系統設定」貼上 Grok (xAI) 或 OpenRouter API Key');
         closeModal();
         switchTab('settings');
         return;
       }
+      const orKey = E.getPref('openrouter_key', '').trim();
       const btn = document.getElementById('btnAskLiveAi');
       const box = document.getElementById('askLiveBox');
       const customQ = (document.getElementById('inpAskLiveQ')?.value || '').trim();
@@ -3259,12 +3262,12 @@
     }
 
     async function runExpertAiDebrief() {
-      const orKey = E.getPref('openrouter_key', '').trim();
-      if (!orKey) {
-        showToast('請先到「⚙️ 設定」貼上 OpenRouter 免費 API Key 🐷');
+      if (!E.hasAnyAiKey || !E.hasAnyAiKey()) {
+        showToast('請先到「⚙️ 系統設定」貼上 Grok (xAI) 或 OpenRouter API Key');
         switchTab('settings');
         return;
       }
+      const orKey = E.getPref('openrouter_key', '').trim();
       const btn = document.getElementById('btnExpertAi');
       if (btn) { btn.disabled = true; btn.textContent = '⏳ 復盤中...'; }
       try {
@@ -3775,14 +3778,64 @@
     function renderSettings() {
       const autoCal = E.getPref('auto_calibrate', 'true') === 'true';
       const dailyCapPct = Number(E.getPref('daily_cap_pct', '15')) || 15;
+      const aiCfg = E.getAiProviderConfig ? E.getAiProviderConfig() : { provider: 'auto', xaiKey: '', xaiModel: 'grok-4-fast', xaiLiveSearch: true, xaiBaseUrl: '' };
       const orKey = E.getPref('openrouter_key', '');
       const orModel = E.getPref('openrouter_model', '');
       const ghPat = E.getPref('gh_pat', '');
       const scrPollMin = Number(E.getPref('scraper_poll_min', '0')) || 0;
       const q = E.getQuotaState();
       const bt = E.getBacktestStats();
+      const grokPresets = ['grok-4-fast', 'grok-4', 'grok-3-mini', 'grok-3'];
 
       return `
+        <div class="set-card" style="border-color:rgba(56,189,248,0.45);">
+          <div class="set-title">⚡ Grok (xAI) AI 引擎設定（支援實時 X / 網頁搜查傷停正選）</div>
+          <p class="set-desc">你的 Grok API Key 僅儲存於本機瀏覽器 <code>localStorage</code>，絕不上傳。支援全日焦點點評、單場「問波神」、走地即場拆局及專家首席風控復盤；開啟實時搜查後可自動查最新 X / 網頁臨場傷停與正選！</p>
+
+          <label class="field-label">AI 分析引擎優先次序</label>
+          <div class="chips" style="margin-bottom:8px;">
+            <button class="chip ${aiCfg.provider === 'auto' ? 'active' : ''}" onclick="E.setPref('ai_provider','auto');render();showToast('已設為自動優先 Grok（失敗自動退回 OpenRouter）')">🤖 自動優先 Grok</button>
+            <button class="chip ${aiCfg.provider === 'grok' ? 'active' : ''}" onclick="E.setPref('ai_provider','grok');render();showToast('已鎖定僅用 Grok (xAI)')">⚡ 僅用 Grok</button>
+            <button class="chip ${aiCfg.provider === 'openrouter' ? 'active' : ''}" onclick="E.setPref('ai_provider','openrouter');render();showToast('已切換為 OpenRouter 免費引擎')">🆓 僅用 OpenRouter</button>
+          </div>
+
+          <label class="field-label">xAI Grok API Key (xai-...)</label>
+          <input id="inpXaiKey" class="search-input" type="password" value="${(aiCfg.xaiKey || '').replace(/"/g, '&quot;')}" placeholder="貼上你的 xAI Grok API Key (xai-...)" />
+
+          <label class="field-label" style="margin-top:8px;">Grok 模型 ID（預設 grok-4-fast，或按下方拉取你帳號可用清單）</label>
+          <div class="chips" id="grokModelChips" style="margin-bottom:6px;">
+            ${grokPresets.map((m) => `<button class="chip ${aiCfg.xaiModel === m ? 'active' : ''}" onclick="document.getElementById('inpXaiModel').value='${m}';E.setPref('xai_model','${m}');render()">${m}</button>`).join('')}
+          </div>
+          <input id="inpXaiModel" class="search-input tnum" type="text" value="${(aiCfg.xaiModel || 'grok-4-fast').replace(/"/g, '&quot;')}" placeholder="例如 grok-4-fast / grok-4 / grok-3" />
+
+          <div class="toggle-row" style="margin-top:6px;">
+            <div>
+              <div style="font-weight:700;font-size:12.5px;">🔍 啟用 Grok 實時 X (Twitter) + 網頁搜查</div>
+              <div style="font-size:11px;color:var(--muted);">拆局時自動查最新傷停名單、臨場正選及外圍市場熱議（用 xAI Responses API）</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" ${aiCfg.xaiLiveSearch ? 'checked' : ''} onchange="E.setPref('xai_live_search', this.checked ? 'true' : 'false');showToast(this.checked ? '🔍 已開啟 Grok 實時 X + 網頁搜查' : '已切換為純數據極速模式')" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <details style="margin-top:6px;font-size:11.5px;color:var(--muted);">
+            <summary style="cursor:pointer;font-weight:700;color:var(--sky-dark);">🔧 進階：自訂 CORS 代理網址 / 雲端 24/7 專家接入說明</summary>
+            <div style="margin-top:6px;line-height:1.55;">
+              <div>• <b>網頁免 CORS 方案</b>：如瀏覽器直連 <code>api.x.ai</code> 遇 CORS 攔截，只要啟動 <code>desktop\\啟動波神後台常駐.bat</code>，系統會自動透過本機 <code>127.0.0.1:18923</code> 安全轉發！</div>
+              <div style="margin-top:4px;">• <b>24/7 雲端專家接入</b>：去 GitHub Repo → Settings → Secrets → Actions 新增 <code>XAI_API_KEY</code>，雲端專家每 30 分鐘落注前便會自動用 Grok 查臨場傷停避雷。</div>
+              <label class="field-label" style="margin-top:6px;">自訂 Base URL（選填，留空則自動直連 + 本機托盤備援）</label>
+              <input id="inpXaiBaseUrl" class="search-input" type="text" value="${(aiCfg.xaiBaseUrl || '').replace(/"/g, '&quot;')}" placeholder="例如 https://your-worker.workers.dev/v1" />
+            </div>
+          </details>
+
+          <div id="grokTestStatus" style="font-size:11.5px;color:var(--muted);margin-top:8px;"></div>
+          <div class="action-row">
+            <button class="btn btn-grass" onclick="saveGrokSettings(true)">💾 儲存並用 Grok 分析</button>
+            <button class="btn btn-sky" id="btnTestGrok" onclick="testGrokNow()">🔎 測試連線 & 拉模型</button>
+          </div>
+        </div>
+
         <div class="set-card" style="border-color:rgba(34,197,94,0.4);">
           <div class="set-title">⚡ 關窗後台常駐運行（雲端 24/7 ＋ Windows 系統托盤 ＋ PWA 背景同步）</div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:9px;">支持關閉視窗後依然於 Windows 系統托盤／PWA Service Worker／GitHub 24/7 雲端繼續監控賠率、專家自動落注及推送結算通知。</div>
@@ -3864,6 +3917,50 @@
       E.setPref('drive_url', url);
       showToast('已儲存 Google Drive 拉取網址 ✨');
       if (url) await syncNow();
+    }
+
+    async function saveGrokSettings(runNow = false) {
+      const k = (document.getElementById('inpXaiKey')?.value || '').trim();
+      const mdl = (document.getElementById('inpXaiModel')?.value || 'grok-4-fast').trim() || 'grok-4-fast';
+      const baseEl = document.getElementById('inpXaiBaseUrl');
+      E.setPref('xai_key', k);
+      E.setPref('xai_model', mdl);
+      if (baseEl) E.setPref('xai_base_url', baseEl.value.trim().replace(/\/+$/, ''));
+      showToast(k ? `⚡ 已儲存 Grok API 設定 (${mdl})！` : '已清除 Grok API Key');
+      if (runNow && k && MATCHES.length) {
+        await triggerAiNow();
+      } else {
+        render();
+      }
+    }
+
+    async function testGrokNow() {
+      const k = (document.getElementById('inpXaiKey')?.value || E.getPref('xai_key', '')).trim();
+      const base = (document.getElementById('inpXaiBaseUrl')?.value || E.getPref('xai_base_url', '')).trim();
+      const mdl = (document.getElementById('inpXaiModel')?.value || 'grok-4-fast').trim();
+      if (k) E.setPref('xai_key', k);
+      if (mdl) E.setPref('xai_model', mdl);
+      if (base) E.setPref('xai_base_url', base.replace(/\/+$/, ''));
+      const btn = document.getElementById('btnTestGrok');
+      const box = document.getElementById('grokTestStatus');
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ 測試中...'; }
+      if (box) box.innerHTML = '<span style="color:var(--sky);">⏳ 正在連線 xAI 驗證 Key 並拉取可用模型清單...</span>';
+      try {
+        const res = await E.testGrokConnection(k, base);
+        if (res.ok) {
+          showToast('✅ ' + res.note);
+          const picks = (res.models || []).filter((id) => /grok/i.test(id)).slice(0, 12);
+          if (box) {
+            box.innerHTML = `<div style="color:var(--grass-dark);font-weight:700;">✅ ${res.note}</div>` +
+              (picks.length ? `<div class="chips" style="margin-top:6px;">${picks.map((id) => `<button class="chip" onclick="document.getElementById('inpXaiModel').value='${id}';E.setPref('xai_model','${id}');showToast('已選模型：${id}')">${id}</button>`).join('')}</div>` : '');
+          }
+        } else {
+          showToast('⚠️ ' + res.error);
+          if (box) box.innerHTML = `<div style="color:var(--pink-dark);font-weight:700;">⚠️ ${res.error}</div>`;
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '🔎 測試連線 & 拉模型'; }
+      }
     }
 
     async function saveOrKey() {
@@ -4550,18 +4647,20 @@
     /* ================= FEATURE #5: SINGLE-MATCH "問波神" DEEP AI ================= */
     async function askBoshenSingleNow(forceRefresh = false) {
       const m = CURRENT_MODAL_MATCH; if (!m) return;
-      const orKey = E.getPref('openrouter_key', '').trim();
-      if (!orKey) {
-        showToast('請先到「⚙️ 設定」貼上 OpenRouter 免費 API Key 🐷');
+      if (!E.hasAnyAiKey || !E.hasAnyAiKey()) {
+        showToast('請先到「⚙️ 系統設定」貼上 Grok (xAI) 或 OpenRouter API Key');
         closeModal();
         switchTab('settings');
         return;
       }
+      const orKey = E.getPref('openrouter_key', '').trim();
+      const aiCfg = E.getAiProviderConfig ? E.getAiProviderConfig() : {};
+      const aiLabel = (aiCfg.xaiKey && aiCfg.provider !== 'openrouter') ? `Grok (${aiCfg.xaiModel}${aiCfg.xaiLiveSearch ? '·實時搜X/網頁' : ''})` : 'OpenRouter 免費 AI';
       const btn = document.getElementById('btnAskBoshen');
       const box = document.getElementById('askBoshenBox');
       const customQ = (document.getElementById('inpAskBoshenQ')?.value || '').trim();
       if (btn) { btn.disabled = true; btn.textContent = '⏳ 拆局中...'; }
-      if (box) box.innerHTML = `<div style="font-size:12px;color:var(--sky-dark);font-weight:800;margin-top:6px;">🤖 波神正在用免費 AI 深度分析${customQ ? `「${customQ}」` : '此場戰術、落飛資金與波膽'}...</div>`;
+      if (box) box.innerHTML = `<div style="font-size:12px;color:var(--sky-dark);font-weight:700;margin-top:6px;">🤖 波神正在呼叫 ${aiLabel} 深度分析${customQ ? `「${customQ}」` : '此場戰術、臨場傷停、落飛資金與波膽'}...</div>`;
       try {
         const res = await E.askBoshenSingleMatch(m, orKey, forceRefresh, customQ);
         if (res.ok) {
@@ -4627,19 +4726,21 @@
     }
 
     async function triggerAiNow() {
-      const orKey = E.getPref('openrouter_key', '').trim();
-      if (!orKey) {
-        showToast('請先到「⚙️ 設定」貼上 OpenRouter 免費 API Key 🐷');
+      if (!E.hasAnyAiKey || !E.hasAnyAiKey()) {
+        showToast('請先到「⚙️ 系統設定」貼上 Grok (xAI) 或 OpenRouter API Key');
         switchTab('settings');
         return;
       }
+      const orKey = E.getPref('openrouter_key', '').trim();
+      const aiCfg = E.getAiProviderConfig ? E.getAiProviderConfig() : {};
+      const aiLabel = (aiCfg.xaiKey && aiCfg.provider !== 'openrouter') ? `Grok (${aiCfg.xaiModel})` : 'OpenRouter 免費 AI';
       if (!MATCHES.length) {
         showToast('請先拉取賠率 CSV ⚽');
         return;
       }
       const btn = document.getElementById('btnRunAiNow');
       if (btn) { btn.disabled = true; btn.textContent = '⏳ 連線AI...'; }
-      setStatus('🤖 正在呼叫 OpenRouter 免費 AI (Nemotron)...', 'running');
+      setStatus(`🤖 正在呼叫 ${aiLabel} 生成焦點分析...`, 'running');
       try {
         const aiRes = await E.runOpenRouterAnalysis(MATCHES, CURRENT_CSV_NAME, orKey, true);
         if (aiRes.matches && Object.keys(aiRes.matches).length > 0) {
@@ -4827,8 +4928,8 @@
       } catch (_) {}
 
       if (!window.AndroidBridge && location.protocol.startsWith('http')) {
-        const hasOrKey = Boolean(E.getPref('openrouter_key', '').trim());
-        await scrapeHkjcLiveNow(hasOrKey);
+        const hasAnyKey = E.hasAnyAiKey ? E.hasAnyAiKey() : Boolean(E.getPref('openrouter_key', '').trim());
+        await scrapeHkjcLiveNow(hasAnyKey);
         return;
       }
       let latestCsv = E.readFile('last_latest.csv');

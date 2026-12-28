@@ -997,8 +997,9 @@ window.BoshenExpert = (function () {
   }
 
   async function generateAiDebrief(apiKey) {
-    if (!apiKey) return { ok: false, error: '請先到「⚙️ 設定」貼上 OpenRouter 免費 API Key。' };
-    if (E.getQuotaState().used >= 40) return { ok: false, error: '今日免費 AI 安全額度已達上限 (40/50)。' };
+    if (!E.hasAnyAiKey || (!E.hasAnyAiKey() && !apiKey)) {
+      return { ok: false, error: '請先到「⚙️ 系統設定」貼上 Grok (xAI) 或 OpenRouter API Key。' };
+    }
     const ledger = loadLedger();
     const st = getStats(ledger);
     const recentBets = ledger.bets.slice(0, 12).map((b) => (b.betType === 'PARLAY'
@@ -1007,7 +1008,7 @@ window.BoshenExpert = (function () {
     ));
 
     const prompt =
-      '你是香港賽馬會足球量化首席風控官，請針對「波神自主投注專家 (6大模型·單注/多串雙軌)」嘅實戰帳本做深度復盤總結，用香港繁體中文只輸出純JSON物件（不要markdown）：\n' +
+      '你是香港賽馬會足球量化首席風控官，請針對「波神自主投注專家 (8大模型·全球情報·單注/多串雙軌)」嘅實戰帳本做深度復盤總結，用香港繁體中文只輸出純JSON物件（不要markdown）：\n' +
       'JSON 必須包含 4 個字串欄位：\n' +
       '1. headline (12-22字復盤標題)\n' +
       '2. strengths (40-75字單注／多串／盤口抽水亮點)\n' +
@@ -1015,31 +1016,20 @@ window.BoshenExpert = (function () {
       '4. next_action (40-75字下一階段具體調整建議，講明單注定多串為主)\n' +
       '專家帳本數據：\n' + JSON.stringify({ stats: { equity: st.equity, netProfit: st.netProfit, roiPct: st.roiPct, winRatePct: st.winRatePct, singleStats: st.singleStats, parlayStats: st.parlayStats }, strategy: ledger.strategy, byMarket: st.byMarket, recentBets });
 
-    const customModel = E.getPref('openrouter_model', '').trim();
-    const model = customModel || 'nvidia/nemotron-3.5-lightning:free';
-    const res = await E.nativeHttp('POST', 'https://openrouter.ai/api/v1/chat/completions', {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + apiKey,
-      'HTTP-Referer': 'https://boshen-fly.app',
-      'X-Title': 'BoshenFly Expert Debrief v2.7',
-    }, JSON.stringify({
-      model,
-      models: [model, 'nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-26b-a4b-it:free'],
-      messages: [{ role: 'user', content: prompt }],
+    const aiRes = await E.callPreferredAi(prompt, {
+      orKey: apiKey,
+      maxTokens: 1200,
       temperature: 0.25,
-      max_tokens: 1200,
-      reasoning: { effort: 'none' },
-    }));
-
-    if (!res.ok) return { ok: false, error: `OpenRouter 暫時未能回應 (HTTP ${res.status || '網路錯誤'})` };
+      liveSearch: false,
+      title: 'BoshenFly Expert Debrief v5.1',
+    });
+    if (!aiRes.ok) return { ok: false, error: aiRes.error };
     try {
-      const js = JSON.parse(res.body);
-      const msg = (js.choices && js.choices[0] && js.choices[0].message) || {};
-      const txt = (msg.content && String(msg.content).trim()) ? msg.content : (msg.reasoning || '');
+      const txt = aiRes.text || '';
       const a = txt.indexOf('{'), b = txt.lastIndexOf('}');
       const parsed = JSON.parse(txt.slice(a, b + 1));
       if (parsed && parsed.headline && parsed.next_action) {
-        ledger.aiReview = { ...parsed, model: js.model || model, at: nowTs() };
+        ledger.aiReview = { ...parsed, model: aiRes.model, at: nowTs() };
         saveLedger(ledger);
         return { ok: true, data: ledger.aiReview };
       }

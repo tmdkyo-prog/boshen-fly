@@ -1,4 +1,4 @@
-const CACHE_NAME = 'boshen-fly-v5.0';
+const CACHE_NAME = 'boshen-fly-v5.1';
 const BG_STATE_CACHE = 'boshen-bg-state-v1';
 const BG_STATE_KEY = '/__boshen_bg_state.json';
 

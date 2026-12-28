@@ -993,9 +993,236 @@ window.HKJCEngine = (function () {
     return JSON.parse(s);
   }
 
+  /* ==================== v5.1 GROK (xAI) + OPENROUTER UNIFIED AI LAYER ==================== */
+  const LOCAL_XAI_PROXY = 'http://127.0.0.1:18923/xai/v1';
+
+  function getAiProviderConfig() {
+    const provider = getPref('ai_provider', 'auto'); // auto | grok | openrouter
+    const xaiKey = getPref('xai_key', '').trim();
+    const xaiModel = getPref('xai_model', 'grok-4-fast').trim() || 'grok-4-fast';
+    const xaiLiveSearch = getPref('xai_live_search', 'true') === 'true';
+    const xaiBaseUrl = getPref('xai_base_url', '').trim().replace(/\/+$/, '');
+    const orKey = getPref('openrouter_key', '').trim();
+    const orModel = getPref('openrouter_model', '').trim();
+    return { provider, xaiKey, xaiModel, xaiLiveSearch, xaiBaseUrl, orKey, orModel };
+  }
+
+  function hasAnyAiKey() {
+    const c = getAiProviderConfig();
+    return Boolean(c.xaiKey || c.orKey);
+  }
+
+  function extractGrokText(js) {
+    if (!js || typeof js !== 'object') return '';
+    // Responses API format
+    if (typeof js.output_text === 'string' && js.output_text.trim()) return js.output_text.trim();
+    if (Array.isArray(js.output)) {
+      const parts = [];
+      for (const item of js.output) {
+        if (Array.isArray(item.content)) {
+          for (const seg of item.content) {
+            if (typeof seg.text === 'string' && seg.text.trim()) parts.push(seg.text);
+          }
+        }
+      }
+      if (parts.length) return parts.join('\n').trim();
+    }
+    // Chat Completions format
+    const msg = (js.choices && js.choices[0] && js.choices[0].message) || {};
+    return ((msg.content && String(msg.content).trim()) ? msg.content : (msg.reasoning || '')).trim();
+  }
+
+  async function xaiRequestWithCorsFallback(pathSuffix, method, apiKey, bodyObj) {
+    const cfg = getAiProviderConfig();
+    const primaryBase = cfg.xaiBaseUrl || 'https://api.x.ai/v1';
+    const bases = [primaryBase];
+    if (!cfg.xaiBaseUrl && typeof window !== 'undefined' && !window.AndroidBridge) {
+      bases.push(LOCAL_XAI_PROXY);
+    }
+    let lastRes = { ok: false, status: 0, error: '無法連線 xAI' };
+    for (let i = 0; i < bases.length; i++) {
+      const url = bases[i] + pathSuffix;
+      const headers = { 'Authorization': 'Bearer ' + apiKey };
+      if (method === 'POST') headers['Content-Type'] = 'application/json';
+      const res = await nativeHttp(method, url, headers, bodyObj ? JSON.stringify(bodyObj) : null);
+      if (res.ok) return { ...res, viaProxy: bases[i] === LOCAL_XAI_PROXY };
+      lastRes = res;
+      // Only try local tray proxy if direct browser request hit CORS / network block (status 0)
+      if (res.status && res.status >= 400) break;
+    }
+    return lastRes;
+  }
+
+  async function testGrokConnection(overrideKey = '', overrideBase = '') {
+    const cfg = getAiProviderConfig();
+    const key = (overrideKey || cfg.xaiKey || '').trim();
+    if (!key) return { ok: false, error: '請先輸入 xAI Grok API Key (xai-...)' };
+    if (overrideBase) setPref('xai_base_url', overrideBase.trim().replace(/\/+$/, ''));
+    const res = await xaiRequestWithCorsFallback('/models', 'GET', key, null);
+    if (!res.ok) {
+      const hint = !res.status
+        ? '瀏覽器直連 api.x.ai 受 CORS 阻擋。請先雙擊「desktop\\啟動波神後台常駐.bat」（內置 127.0.0.1 無 CORS 轉發通道）或填寫自訂 Proxy URL。'
+        : `HTTP ${res.status}（請檢查 API Key 是否有效及帳戶有無餘額）`;
+      return { ok: false, error: hint };
+    }
+    try {
+      const js = JSON.parse(res.body || '{}');
+      const models = (js.data || []).map((m) => m.id).filter(Boolean).sort();
+      return {
+        ok: true,
+        models,
+        viaProxy: Boolean(res.viaProxy),
+        note: `連線成功（${res.viaProxy ? '經本機托盤無CORS代理' : '直連 xAI'}），共偵測到 ${models.length} 個可用模型！`,
+      };
+    } catch (_) {
+      return { ok: false, error: '無法解析 xAI 模型清單' };
+    }
+  }
+
+  async function callGrokCompletion(prompt, opts = {}) {
+    const cfg = getAiProviderConfig();
+    const key = (opts.xaiKey || cfg.xaiKey || '').trim();
+    if (!key) return { ok: false, error: '未設定 Grok (xAI) API Key' };
+    const model = opts.model || cfg.xaiModel || 'grok-4-fast';
+    const useLiveSearch = opts.liveSearch !== undefined ? Boolean(opts.liveSearch) : cfg.xaiLiveSearch;
+    const maxTokens = opts.maxTokens || 2000;
+    const temp = opts.temperature !== undefined ? opts.temperature : 0.22;
+
+    // 1. Try modern /v1/responses with native web_search + x_search when liveSearch enabled
+    if (useLiveSearch) {
+      const respBody = {
+        model,
+        input: [
+          { role: 'system', content: '你是香港賽馬會(HKJC)專業足球量化分析師「波神」，熟悉賠率抽水與即時球隊傷停情報。務必只回傳要求格式的純 JSON，不要加上額外解說。' },
+          { role: 'user', content: prompt },
+        ],
+        tools: [{ type: 'web_search' }, { type: 'x_search' }],
+        temperature: temp,
+      };
+      const r1 = await xaiRequestWithCorsFallback('/responses', 'POST', key, respBody);
+      if (r1.ok) {
+        try {
+          const js = JSON.parse(r1.body);
+          const txt = extractGrokText(js);
+          if (txt) {
+            return { ok: true, text: txt, model: `Grok (${js.model || model}·實時搜查)`, viaProxy: r1.viaProxy };
+          }
+        } catch (_) {}
+      }
+      // If status is 0 (CORS/network), fail fast with clear guidance rather than retrying another CORS-blocked endpoint
+      if (!r1.status) {
+        return { ok: false, error: '瀏覽器直連 Grok 受 CORS 限制：請先執行「啟動波神後台常駐.bat」（內置本機轉發）或設定自訂 Proxy。' };
+      }
+    }
+
+    // 2. Standard OpenAI-compatible /v1/chat/completions (fast & universal across all Grok models)
+    const chatBody = {
+      model,
+      messages: [
+        { role: 'system', content: '你是香港賽馬會(HKJC)專業足球量化分析師「波神」。務必只輸出純 JSON 物件，不要加 markdown 或多餘文字。' },
+        { role: 'user', content: prompt },
+      ],
+      temperature: temp,
+      max_tokens: maxTokens,
+    };
+    const r2 = await xaiRequestWithCorsFallback('/chat/completions', 'POST', key, chatBody);
+    if (!r2.ok) {
+      let detail = r2.status ? `HTTP ${r2.status}` : '瀏覽器 CORS 攔截（請啟動本機 Windows 托盤常駐器自動轉發）';
+      try {
+        const ej = JSON.parse(r2.body || '{}');
+        const em = (ej.error && (ej.error.message || ej.error)) || '';
+        if (em) detail += ` (${String(em).slice(0, 90)})`;
+      } catch (_) {}
+      return { ok: false, error: 'Grok API 錯誤：' + detail };
+    }
+    try {
+      const js = JSON.parse(r2.body);
+      const txt = extractGrokText(js);
+      if (!txt) return { ok: false, error: 'Grok 回傳空白' };
+      return { ok: true, text: txt, model: `Grok (${js.model || model})`, viaProxy: r2.viaProxy };
+    } catch (_) {
+      return { ok: false, error: '解析 Grok 回應失敗' };
+    }
+  }
+
+  async function callOpenRouterCompletion(prompt, opts = {}) {
+    const cfg = getAiProviderConfig();
+    const apiKey = (opts.orKey || cfg.orKey || '').trim();
+    if (!apiKey) return { ok: false, error: '未設定 OpenRouter API Key' };
+    if (getQuotaState().used >= 40) return { ok: false, error: '今日 OpenRouter 免費額度已達上限 (40/50)' };
+    const customModel = cfg.orModel;
+    const attempts = [
+      ...(customModel ? [{ model: customModel, models: [customModel, 'nvidia/nemotron-3.5-lightning:free'] }] : []),
+      { model: 'nvidia/nemotron-3.5-lightning:free', models: ['nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-26b-a4b-it:free'] },
+      { model: 'nvidia/nemotron-3-ultra-550b-a55b:free', models: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-31b-it:free'] },
+    ];
+    let lastErr = '節點繁忙';
+    for (const ac of attempts) {
+      if (getQuotaState().used >= 40) break;
+      incQuota();
+      const res = await nativeHttp('POST', 'https://openrouter.ai/api/v1/chat/completions', {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + apiKey,
+        'HTTP-Referer': 'https://boshen-fly.app',
+        'X-Title': opts.title || 'BoshenFly AI v5.1',
+      }, JSON.stringify({
+        model: ac.model,
+        models: ac.models,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: opts.temperature !== undefined ? opts.temperature : 0.22,
+        max_tokens: opts.maxTokens || 2000,
+        reasoning: { effort: 'none' },
+      }));
+      if (!res.ok) {
+        let detail = res.status ? `HTTP ${res.status}` : (res.error || '網路錯誤');
+        try {
+          const ej = JSON.parse(res.body || '{}');
+          const em = (ej.error && (ej.error.message || ej.error.metadata?.raw)) || '';
+          if (em) detail += ` (${String(em).slice(0, 80)})`;
+        } catch (_) {}
+        lastErr = detail;
+        continue;
+      }
+      try {
+        const js = JSON.parse(res.body);
+        const msg = (js.choices && js.choices[0] && js.choices[0].message) || {};
+        const txt = ((msg.content && String(msg.content).trim()) ? msg.content : (msg.reasoning || '')).trim();
+        if (txt) return { ok: true, text: txt, model: js.model || ac.model };
+        lastErr = '回傳空白';
+      } catch (_) {
+        lastErr = 'JSON解析異常';
+      }
+    }
+    return { ok: false, error: `OpenRouter 暫時未能回應 (${lastErr})` };
+  }
+
+  async function callPreferredAi(prompt, opts = {}) {
+    const cfg = getAiProviderConfig();
+    const tryGrok = (cfg.provider === 'grok' || (cfg.provider === 'auto' && Boolean(cfg.xaiKey))) && Boolean(cfg.xaiKey);
+    const tryOr = (cfg.provider === 'openrouter' || (cfg.provider === 'auto' && Boolean(opts.orKey || cfg.orKey))) && Boolean(opts.orKey || cfg.orKey);
+
+    let grokErr = '';
+    if (tryGrok) {
+      const gRes = await callGrokCompletion(prompt, opts);
+      if (gRes.ok) return gRes;
+      grokErr = gRes.error || 'Grok 暫時無回應';
+      if (cfg.provider === 'grok') return gRes;
+    }
+    if (tryOr) {
+      const oRes = await callOpenRouterCompletion(prompt, opts);
+      if (oRes.ok) return oRes;
+      return { ok: false, error: grokErr ? `${grokErr}；OpenRouter 備援亦失敗 (${oRes.error})` : oRes.error };
+    }
+    return { ok: false, error: grokErr || '未設定 Grok (xAI) 或 OpenRouter API Key，請先到「⚙️ 系統設定」填寫。' };
+  }
+
   async function runOpenRouterAnalysis(matches, csvName, apiKey, forceRefresh = false) {
     const defaultOv = buildOverview(matches);
-    if (!apiKey) return { status: 'builtin', overview: defaultOv, matches: {}, model: '內置量化引擎 (未填 Key)' };
+    const cfg = getAiProviderConfig();
+    const effectiveOrKey = (apiKey || cfg.orKey || '').trim();
+    if (!cfg.xaiKey && !effectiveOrKey) {
+      return { status: 'builtin', overview: defaultOv, matches: {}, model: '內置量化引擎 (未填 Key)' };
+    }
 
     // Select top 6 pre-event focus matches -> 1 single request!
     const preMatches = matches.filter((m) => !m.status || String(m.status).includes('PRE'));
@@ -1008,7 +1235,8 @@ window.HKJCEngine = (function () {
 
     const ids = focus.map((m) => m.id);
     const todayTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const cacheKey = 'or_cache_v2_' + todayTag + '_' + ids.join('_');
+    const providerTag = (cfg.provider === 'grok' || (cfg.provider === 'auto' && cfg.xaiKey)) ? 'grok' : 'or';
+    const cacheKey = 'ai_cache_v5_' + providerTag + '_' + todayTag + '_' + ids.join('_');
 
     if (!forceRefresh) {
       const cachedTxt = readFile(cacheKey);
@@ -1022,18 +1250,15 @@ window.HKJCEngine = (function () {
       }
     }
 
-    const q = getQuotaState();
-    if (q.used >= 40) {
-      return { status: 'quota_cap', overview: defaultOv, matches: {}, model: '內置量化引擎 (今日額度保護 40/50)' };
-    }
-
     const compact = focus.map((m) => ({
       id: m.id, league: m.tournament, match: `${m.home} vs ${m.away}`,
       had: m.had, hdc: m.hdcLine, hil: m.hilLine,
       ens: m.models.ens, elo: `${m.hp.elo}:${m.ap.elo}`,
       xg: `${m.hp.xg5}/${m.hp.xga5} vs ${m.ap.xg5}/${m.ap.xga5}`,
       best: `${m.bestBet.sel} @ ${m.bestBet.odds} (EV ${m.bestBet.ev}%)`,
-      steam: m.steam
+      steam: m.steam,
+      intl: m.intel && m.intel.intlOdds ? m.intel.intlOdds : null,
+      l5: m.intel && m.intel.lastFive ? m.intel.lastFive : null,
     }));
 
     const prompt =
@@ -1041,75 +1266,37 @@ window.HKJCEngine = (function () {
       `JSON必須包含 daily_overview (70-110字全日盤路總評) 及 matches (key為 ${JSON.stringify(ids)}，每場含 tactical_summary, odds_logic, risk_warning, ai_verdict)。嚴禁照抄範例字眼。\n` +
       '賽事數據：\n' + JSON.stringify(compact);
 
-    // Verified fast & reliable :free models (plus optional user custom model override)
-    const customModel = getPref('openrouter_model', '').trim();
-    const attempts = [
-      ...(customModel ? [{ model: customModel, models: [customModel, 'nvidia/nemotron-3.5-lightning:free'], reasoning: { effort: 'none' } }] : []),
-      {
-        model: 'nvidia/nemotron-3.5-lightning:free',
-        models: ['nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-26b-a4b-it:free'],
-        reasoning: { effort: 'none' }
-      },
-      {
-        model: 'nvidia/nemotron-3-ultra-550b-a55b:free',
-        models: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-31b-it:free'],
-        reasoning: { effort: 'none' }
-      }
-    ];
-
-    let lastErr = '節點繁忙';
-    for (let i = 0; i < attempts.length; i++) {
-      if (getQuotaState().used >= 40) break;
-      const cfg = attempts[i];
-      const body = JSON.stringify({
-        model: cfg.model,
-        models: cfg.models,
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.2,
-        max_tokens: 2600,
-        reasoning: cfg.reasoning
-      });
-
-      incQuota();
-      const res = await nativeHttp('POST', 'https://openrouter.ai/api/v1/chat/completions', {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + apiKey,
-        'HTTP-Referer': 'https://boshen-fly.app',
-        'X-Title': 'BoshenFly HKJC Football AI v2.1'
-      }, body);
-
-      if (!res.ok) {
-        lastErr = res.status ? `HTTP ${res.status}` : (res.error || '網路連線失敗');
-        continue;
-      }
-      try {
-        const js = JSON.parse(res.body);
-        const modelUsed = js.model || cfg.model;
-        const msg = (js.choices && js.choices[0] && js.choices[0].message) || {};
-        const rawText = (msg.content && String(msg.content).trim()) ? msg.content : (msg.reasoning || '');
-        if (!rawText) { lastErr = '回傳空白'; continue; }
-        const parsed = extractJson(rawText);
-        const validSet = new Set(ids);
-        const outMap = {};
-        let cnt = 0;
-        for (const [fid, info] of Object.entries(parsed.matches || {})) {
-          if (validSet.has(fid) && info && info.tactical_summary && info.tactical_summary.length >= 6) {
-            outMap[fid] = { ...info, source: 'openrouter:' + modelUsed };
-            cnt++;
-          }
-        }
-        if (cnt > 0) {
-          const ov = (parsed.daily_overview && parsed.daily_overview.length >= 18) ? parsed.daily_overview : defaultOv;
-          const result = { status: 'ok', overview: ov, matches: outMap, model: modelUsed };
-          saveFile(cacheKey, JSON.stringify(result));
-          return result;
-        }
-        lastErr = 'JSON欄位不足';
-      } catch (e) {
-        lastErr = 'JSON解析異常';
-      }
+    const aiRes = await callPreferredAi(prompt, {
+      orKey: effectiveOrKey,
+      maxTokens: 2600,
+      temperature: 0.2,
+      liveSearch: cfg.xaiLiveSearch,
+      title: 'BoshenFly Daily AI v5.1',
+    });
+    if (!aiRes.ok) {
+      return { status: 'fallback', overview: defaultOv, matches: {}, model: `內置量化引擎 (${aiRes.error})` };
     }
-    return { status: 'fallback', overview: defaultOv, matches: {}, model: `內置量化引擎 (OpenRouter ${lastErr})` };
+    try {
+      const parsed = extractJson(aiRes.text);
+      const validSet = new Set(ids);
+      const outMap = {};
+      let cnt = 0;
+      for (const [fid, info] of Object.entries(parsed.matches || {})) {
+        if (validSet.has(fid) && info && info.tactical_summary && info.tactical_summary.length >= 6) {
+          outMap[fid] = { ...info, source: aiRes.model };
+          cnt++;
+        }
+      }
+      if (cnt > 0) {
+        const ov = (parsed.daily_overview && parsed.daily_overview.length >= 18) ? parsed.daily_overview : defaultOv;
+        const result = { status: 'ok', overview: ov, matches: outMap, model: aiRes.model };
+        saveFile(cacheKey, JSON.stringify(result));
+        return result;
+      }
+      return { status: 'fallback', overview: defaultOv, matches: {}, model: '內置量化引擎 (JSON欄位不足)' };
+    } catch (_) {
+      return { status: 'fallback', overview: defaultOv, matches: {}, model: '內置量化引擎 (JSON解析異常)' };
+    }
   }
 
   /* ==================== v2.0 ODDS MOVEMENT TIMELINE ==================== */
@@ -1621,14 +1808,14 @@ window.HKJCEngine = (function () {
   }
 
   async function askBoshenSingleMatch(match, apiKey, forceRefresh = false, customQuestion = '') {
-    if (!apiKey) return { ok: false, error: '未設定 OpenRouter 免費 API Key，請先到「設定」貼上 Key。' };
+    const cfg = getAiProviderConfig();
+    if (!cfg.xaiKey && !(apiKey || cfg.orKey)) {
+      return { ok: false, error: '未設定 Grok (xAI) 或 OpenRouter API Key，請先到「⚙️ 系統設定」貼上 Key。' };
+    }
     const qClean = String(customQuestion || '').trim();
     if (!forceRefresh && !qClean) {
       const cached = getCachedSingleAi(match.id);
       if (cached) return { ok: true, cached: true, data: cached };
-    }
-    if (getQuotaState().used >= 40) {
-      return { ok: false, error: '今日免費 AI 安全額度已達上限 (40/50)，明日 UTC 00:00 自動重置。' };
     }
 
     const tl = getMatchTimeline(match.id);
@@ -1664,59 +1851,25 @@ window.HKJCEngine = (function () {
       extraQPrompt +
       '賽事完整數據：\n' + JSON.stringify(payload);
 
-    const customModel = getPref('openrouter_model', '').trim();
-    const attempts = [
-      ...(customModel ? [{ model: customModel, models: [customModel, 'nvidia/nemotron-3.5-lightning:free'] }] : []),
-      { model: 'nvidia/nemotron-3.5-lightning:free', models: ['nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-26b-a4b-it:free'] },
-      { model: 'nvidia/nemotron-3-ultra-550b-a55b:free', models: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-31b-it:free'] },
-    ];
-
-    let lastErr = '節點繁忙';
-    for (const cfg of attempts) {
-      if (getQuotaState().used >= 40) break;
-      incQuota();
-      const res = await nativeHttp('POST', 'https://openrouter.ai/api/v1/chat/completions', {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + apiKey,
-        'HTTP-Referer': 'https://boshen-fly.app',
-        'X-Title': 'BoshenFly Ask-Boshen v2.2'
-      }, JSON.stringify({
-        model: cfg.model,
-        models: cfg.models,
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.25,
-        max_tokens: 1800,
-        reasoning: { effort: 'none' }
-      }));
-
-      if (!res.ok) {
-        let detail = res.status ? `HTTP ${res.status}` : (res.error || '網路錯誤');
-        try {
-          const ej = JSON.parse(res.body || '{}');
-          const em = (ej.error && (ej.error.message || ej.error.metadata?.raw)) || '';
-          if (em) detail += ` (${String(em).slice(0, 80)})`;
-        } catch (_) {}
-        lastErr = detail;
-        continue;
+    const aiRes = await callPreferredAi(prompt, {
+      orKey: apiKey,
+      maxTokens: 1800,
+      temperature: 0.25,
+      liveSearch: cfg.xaiLiveSearch,
+      title: 'BoshenFly Ask-Boshen v5.1',
+    });
+    if (!aiRes.ok) return { ok: false, error: aiRes.error };
+    try {
+      const parsed = extractJson(aiRes.text);
+      if (parsed && parsed.tactical_deep && parsed.bet_plan) {
+        const out = { ...parsed, model: aiRes.model, at: new Date().toTimeString().slice(0, 5) };
+        saveFile(singleAiCacheKey(match.id), JSON.stringify(out));
+        return { ok: true, cached: false, data: out };
       }
-      try {
-        const js = JSON.parse(res.body);
-        const modelUsed = js.model || cfg.model;
-        const msg = (js.choices && js.choices[0] && js.choices[0].message) || {};
-        const rawText = (msg.content && String(msg.content).trim()) ? msg.content : (msg.reasoning || '');
-        if (!rawText) { lastErr = '回傳空白'; continue; }
-        const parsed = extractJson(rawText);
-        if (parsed && parsed.tactical_deep && parsed.bet_plan) {
-          const out = { ...parsed, model: modelUsed, at: new Date().toTimeString().slice(0, 5) };
-          saveFile(singleAiCacheKey(match.id), JSON.stringify(out));
-          return { ok: true, cached: false, data: out };
-        }
-        lastErr = 'JSON欄位不足';
-      } catch (_) {
-        lastErr = 'JSON解析異常';
-      }
+      return { ok: false, error: 'AI 回傳 JSON 欄位不足' };
+    } catch (_) {
+      return { ok: false, error: '解析 AI 拆局報告失敗' };
     }
-    return { ok: false, error: `OpenRouter 暫時未能回應 (${lastErr})，請稍後再試。` };
   }
 
   // Smart Google Drive URL resolver (Apps Script JSON OR direct Drive share link OR raw CSV)
@@ -1973,8 +2126,10 @@ window.HKJCEngine = (function () {
   }
 
   async function askBoshenInPlay(liveObj, apiKey, customQuestion = '') {
-    if (!apiKey) return { ok: false, error: '未設定 OpenRouter 免費 API Key，請先到「⚙️ 設定」貼上 Key。' };
-    if (getQuotaState().used >= 40) return { ok: false, error: '今日免費 AI 安全額度已達上限 (40/50)。' };
+    const cfg = getAiProviderConfig();
+    if (!cfg.xaiKey && !(apiKey || cfg.orKey)) {
+      return { ok: false, error: '未設定 Grok (xAI) 或 OpenRouter API Key，請先到「⚙️ 系統設定」貼上 Key。' };
+    }
     const qClean = String(customQuestion || '').trim();
     const payload = {
       match: `${liveObj.home} vs ${liveObj.away}`,
@@ -2001,30 +2156,18 @@ window.HKJCEngine = (function () {
       qPart +
       '即場數據：\n' + JSON.stringify(payload);
 
-    const customModel = getPref('openrouter_model', '').trim();
-    const model = customModel || 'nvidia/nemotron-3.5-lightning:free';
-    incQuota();
-    const res = await nativeHttp('POST', 'https://openrouter.ai/api/v1/chat/completions', {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + apiKey,
-      'HTTP-Referer': 'https://boshen-fly.app',
-      'X-Title': 'BoshenFly Live In-Play AI v2.8',
-    }, JSON.stringify({
-      model,
-      models: [model, 'nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-26b-a4b-it:free'],
-      messages: [{ role: 'user', content: prompt }],
+    const aiRes = await callPreferredAi(prompt, {
+      orKey: apiKey,
+      maxTokens: 1200,
       temperature: 0.25,
-      max_tokens: 1200,
-      reasoning: { effort: 'none' },
-    }));
-    if (!res.ok) return { ok: false, error: `OpenRouter 暫時未能回應 (HTTP ${res.status || '網路錯誤'})` };
+      liveSearch: false,
+      title: 'BoshenFly Live In-Play AI v5.1',
+    });
+    if (!aiRes.ok) return { ok: false, error: aiRes.error };
     try {
-      const js = JSON.parse(res.body);
-      const msg = (js.choices && js.choices[0] && js.choices[0].message) || {};
-      const rawText = (msg.content && String(msg.content).trim()) ? msg.content : (msg.reasoning || '');
-      const parsed = extractJson(rawText);
+      const parsed = extractJson(aiRes.text);
       if (parsed && parsed.momentum_read && parsed.live_bet_plan) {
-        return { ok: true, data: { ...parsed, model: js.model || model, at: new Date().toTimeString().slice(0, 5) } };
+        return { ok: true, data: { ...parsed, model: aiRes.model, at: new Date().toTimeString().slice(0, 5) } };
       }
       return { ok: false, error: 'AI 回傳格式不完整' };
     } catch (_) {
@@ -2034,6 +2177,7 @@ window.HKJCEngine = (function () {
 
   return {
     b64DecodeUtf8, getPref, setPref, saveFile, readFile, readBundledAsset, nativeHttp,
+    getAiProviderConfig, hasAnyAiKey, testGrokConnection, callGrokCompletion, callPreferredAi,
     parseCsv, analyzeAll, analyzeInPlayMatch, askBoshenInPlay, buildOverview, getQuotaState, checkOpenRouterQuota,
     runOpenRouterAnalysis, pullFromDriveUrl,
     recordOddsTimeline, getMatchTimeline, ingestOddsHistoryCsv, buildSteamRadar,

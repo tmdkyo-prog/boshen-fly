@@ -11,7 +11,9 @@ import csv
 import itertools
 import json
 import math
+import os
 import re
+import urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -1201,14 +1203,72 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts, intel_map=None
     placed = 0
     picked_single_ids = set()
     max_singles_cycle = int(strat.get("maxSinglesPerCycle", 3))
+    xai_key = os.environ.get("XAI_API_KEY", "").strip()
+    xai_model = os.environ.get("XAI_MODEL", "").strip() or "grok-4-fast"
+
+    def _grok_risk_audit(match_label, sel_label, odds_val):
+        if not xai_key:
+            return None
+        prompt = (
+            f"你是專業足球風控師。請針對即將開賽的「{match_label}」（擬投注：{sel_label} @ {odds_val}），"
+            "利用實時 X 及網頁資訊快速檢查有沒有最新重大傷停、主力停賽或大幅輪換。"
+            '只輸出純 JSON：{"verdict":"SAFE"|"CAUTION"|"AVOID","note":"25字內廣東話摘要"}。'
+        )
+        payload = json.dumps({
+            "model": xai_model,
+            "input": [{"role": "user", "content": prompt}],
+            "tools": [{"type": "web_search"}, {"type": "x_search"}],
+            "temperature": 0.15,
+        }).encode("utf-8")
+        try:
+            req = urllib.request.Request(
+                "https://api.x.ai/v1/responses",
+                data=payload,
+                headers={"Authorization": f"Bearer {xai_key}", "Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=16) as resp:
+                js = json.loads(resp.read().decode("utf-8"))
+            txt = js.get("output_text") or ""
+            if not txt and isinstance(js.get("output"), list):
+                txt = "\n".join(
+                    seg.get("text", "")
+                    for item in js["output"]
+                    for seg in (item.get("content") or [])
+                    if isinstance(seg, dict)
+                )
+            a, b = txt.find("{"), txt.rfind("}")
+            if a >= 0 and b > a:
+                parsed = json.loads(txt[a:b + 1])
+                v = str(parsed.get("verdict") or "SAFE").upper()
+                if v in ("SAFE", "CAUTION", "AVOID"):
+                    return {"verdict": v, "note": str(parsed.get("note") or "")[:60]}
+        except Exception:
+            return None
+        return None
+
     # Track A: Place up to max_singles_cycle Single bets per cycle
     for idx_s, (sc, r, hp, ap, c, agree, unc, intel_note) in enumerate(single_picks[:max_singles_cycle]):
         if len(pending) + placed >= max_pending:
             break
+        grok_audit = None
+        if xai_key and idx_s < 2:
+            m_lbl = f"{r.get('HomeTeam') or ''} ({hp.get('en') or ''}) vs {r.get('AwayTeam') or ''} ({ap.get('en') or ''})"
+            grok_audit = _grok_risk_audit(m_lbl, c["sel"], c["odds"])
+            if grok_audit and grok_audit["verdict"] == "AVOID":
+                ledger["lessons"].insert(0, {
+                    "at": ts[:16].replace("T", " "),
+                    "type": "ADJUST",
+                    "title": f"🛑 Grok 實時避雷 · 跳過 {r.get('HomeTeam')} vs {r.get('AwayTeam')}",
+                    "detail": f"Grok 查得臨場高風險（{grok_audit['note']}），已自動取消落注 {c['sel']}。",
+                })
+                ledger["lessons"] = ledger["lessons"][:30]
+                continue
         p = c["prob"] / 100.0
         b_od = c["odds"] - 1.0
         raw_k = max(0.0, (p * b_od - (1.0 - p)) / max(0.01, b_od))
-        k_pct = min(4.0, raw_k * 0.25 * 100.0 * float(strat.get("kellyScale", 1.0)) * (1.0 - 0.35 * unc))
+        k_scale = float(strat.get("kellyScale", 1.0)) * (0.75 if (grok_audit and grok_audit["verdict"] == "CAUTION") else 1.0)
+        k_pct = min(4.0, raw_k * 0.25 * 100.0 * k_scale * (1.0 - 0.35 * unc))
         min_req = HDC_MIN_TOTAL if c["marketType"] == "HDC" else 10
         raw_stake = max(min_req, round((equity * max(0.8, k_pct) / 100.0) / 10.0) * 10)
         rem_cap = daily_cap - today_stake
@@ -1217,6 +1277,9 @@ def scan_and_bet(ledger, csv_rows, team_db, weights, now_hkt, ts, intel_map=None
                 raw_stake = min_req
             else:
                 continue
+        if grok_audit and grok_audit.get("note"):
+            g_tag = f"⚡ Grok核查({grok_audit['verdict']}): {grok_audit['note']}"
+            intel_note = f"{intel_note} · {g_tag}" if intel_note else g_tag
 
         fid_s = r.get("FrontEndID") or r.get("MatchID")
         bet = {
