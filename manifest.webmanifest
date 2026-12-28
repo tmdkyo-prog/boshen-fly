@@ -1,22 +1,42 @@
 {
-  "name": "波神帶你飛 · 馬會足球AI 桌面戰情儀錶盤",
+  "name": "波神帶你飛 · 馬會足球AI 專業戰情終端",
   "short_name": "波神戰情台",
-  "description": "香港賽馬會足球 8 大量化模型＋實時直連抓賠＋走地AI拆局＋落飛雷達＋24/7自主投注專家＋桌面常駐戰情儀錶盤",
+  "description": "香港賽馬會足球 8 大量化模型＋11玩法實時直連抓賠＋47國賽果自動結算＋全球國際莊家情報＋24/7自主模擬專家＋關窗後台常駐監控",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone"],
-  "background_color": "#0B1220",
-  "theme_color": "#0B1220",
+  "background_color": "#020617",
+  "theme_color": "#020617",
   "icons": [
     {
       "src": "icons/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     },
     {
       "src": "icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "戰情儀錶盤",
+      "url": "./index.html#dash",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "自主投注專家",
+      "url": "./index.html#expert",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "模擬帳本",
+      "url": "./index.html#sim",
+      "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }]
     }
   ]
 }

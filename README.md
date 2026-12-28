@@ -1,11 +1,12 @@
-# 🐷 波神帶你飛 · 馬會足球AI 全球情報＆全能專家儀錶盤 (v4.0)
+# 波神帶你飛 PRO v5.0 · 馬會足球量化戰情終端
 
-香港賽馬會足球 **桌面常駐戰情儀錶盤**＋**11 大玩法即時直連抓賠**（新增半場大細 `FHL`、第一隊入球 `FTS`、入球單雙 `OOE`）＋**47 國聯賽／盃賽完場賽果自動結算**＋**全球情報雷達（國際莊家 DraftKings/bet365 賠率對照、近 5 場真實戰績、傷停新聞）**＋**8 大量化模型融合**＋**Top-5 單注＆4 級多串過關推薦**＋**24/7 高頻自主模擬投注專家**。
+全新 **Pro 暗黑量化終端 UI**（OLED Slate 專業交易介面、Fira Code 等寬數據排版、精簡工具列、SVG 導覽、支援高對比淺色模式切換）＋ **三層關窗後台常駐運行系統**：
 
-## 自動維護機制 (GitHub Actions)
-- **每 30 分鐘**：`.github/workflows/update-odds.yml` 自動執行 `scripts/update_odds.py`（並行抓取馬會最新 **11 玩法賠率**、歷史落飛水位、**47 國 ESPN 完場賽果**及 `data/match_intel.json` 賽前全球情報）及 `scripts/auto_expert.py`（24/7 模擬投注專家結合國際莊家賠率印證與近況自動高頻落注、結算、總結經驗並自我進化至 `data/expert_ledger.json`）。
-- **每日 04:00 HKT**：`.github/workflows/update-team-db.yml` 自動執行 `scripts/update_team_db.py`，更新 `model_bundle.json` 球隊 Elo、近況戰績與攻防數據。
+## ⚡ 三層後台常駐機制（關閉視窗依然運行）
+1. **☁️ 24/7 雲端大腦（GitHub Actions）**：每 30 分鐘（`:13` / `:43`）自動抓取馬會 **11 大玩法賠率**、**47 國 ESPN 完場賽果**、**全球國際莊家情報 (`data/match_intel.json`)**，並驅動自主投注專家高頻落注、結算及進化——即使關閉瀏覽器或關機仍全天候運行。
+2. **🖥️ Windows 系統托盤常駐精靈 (`desktop/啟動波神後台常駐.bat` + `desktop/BoshenFly_Tray.ps1`)**：雙擊啟動後縮到 Windows 右下角系統托盤，**關閉儀錶盤視窗後依然每 3/5/10/30 分鐘靜默背景監控**，有專家新落注或結算即彈出系統氣泡通知，支援「開機自動啟動」及雙擊托盤圖示一鍵重開無邊框桌面視窗。
+3. **📲 PWA 獨立桌面 App ＋ Service Worker Periodic Sync (`sw.js`)**：支援安裝為 Chrome / Edge 獨立桌面應用程式，並於關窗後透過 `periodicsync` 定期喚醒同步及發送系統桌面通知。
 
 ## 私隱說明
-- 本倉庫僅包含純靜態前端程式碼與公開馬會／ESPN 數據。
+- 本倉庫僅包含純靜態前端程式碼、桌面托盤腳本與公開馬會／ESPN 數據。
 - 使用者的 OpenRouter API Key、個人模擬投注帳本、8 模型回測紀錄與設定均只儲存於個人瀏覽器本機 `localStorage`（支援一鍵 JSON 匯出／還原備份），絕不回傳或公開。

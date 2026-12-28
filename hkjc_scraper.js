@@ -628,8 +628,8 @@
     for (let i = 0; i <= 3; i++) {
       const v = yMin + (i / 3) * (yMax - yMin);
       const y = yAt(v).toFixed(1);
-      grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#E6EEF5" stroke-width="1"/>`;
-      grid += `<text x="${padL - 4}" y="${Number(y) + 3}" text-anchor="end" font-size="9" fill="#6E5D55" font-weight="700">${v.toFixed(2)}</text>`;
+      grid += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>`;
+      grid += `<text x="${padL - 4}" y="${Number(y) + 3}" text-anchor="end" font-size="9" fill="#94A3B8" font-weight="700">${v.toFixed(2)}</text>`;
     }
 
     let paths = '';
@@ -642,21 +642,21 @@
       if (coords.length >= 2) {
         paths += `<polyline fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="${coords.join(' ')}"/>`;
         const last = coords[coords.length - 1].split(',');
-        paths += `<circle cx="${last[0]}" cy="${last[1]}" r="3.5" fill="${color}" stroke="#FFF" stroke-width="1.4"/>`;
+        paths += `<circle cx="${last[0]}" cy="${last[1]}" r="3.5" fill="${color}" stroke="#0F172A" stroke-width="1.4"/>`;
       }
     }
 
     const t0 = String(pts[0].ts || '').slice(11, 16);
     const t1 = String(pts[pts.length - 1].ts || '').slice(11, 16);
-    const legend = seriesDef.map(([, lbl, c]) => `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:800;"><span style="width:10px;height:4px;border-radius:2px;background:${c};display:inline-block;"></span>${lbl}</span>`).join('');
+    const legend = seriesDef.map(([, lbl, c]) => `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;"><span style="width:10px;height:4px;border-radius:2px;background:${c};display:inline-block;"></span>${lbl}</span>`).join('');
 
     return `
       <div style="display:flex;justify-content:center;gap:12px;margin-bottom:6px;">${legend}</div>
-      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:#FFF;border:1.5px solid #E5EEF5;border-radius:12px;">
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:var(--surface,#0B1120);border:1px solid var(--border,#1E293B);border-radius:10px;">
         ${grid}
         ${paths}
-        <text x="${padL}" y="${H - 6}" font-size="9" fill="#6E5D55" font-weight="700">${t0}</text>
-        <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="9" fill="#6E5D55" font-weight="700">${t1} (${pts.length}筆)</text>
+        <text x="${padL}" y="${H - 6}" font-size="9" fill="#94A3B8" font-weight="700">${t0}</text>
+        <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="9" fill="#94A3B8" font-weight="700">${t1} (${pts.length}筆)</text>
       </svg>`;
   }
 
