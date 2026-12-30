@@ -1,13 +1,13 @@
 {
-  "updated_at_hkt": "2026-12-30T19:48:49+08:00",
-  "updated_label": "12-30 19:48 HKT",
-  "total_matches": 39,
-  "live_count": 2,
+  "updated_at_hkt": "2026-12-31T03:26:47+08:00",
+  "updated_label": "12-31 03:26 HKT",
+  "total_matches": 37,
+  "live_count": 0,
   "pre_count": 37,
-  "history_rows": 128,
-  "history_added": 26,
-  "recent_results": 75,
-  "intel_count": 19,
+  "history_rows": 129,
+  "history_added": 20,
+  "recent_results": 55,
+  "intel_count": 25,
   "pools_count": 11,
   "espn_leagues": 47
 }
