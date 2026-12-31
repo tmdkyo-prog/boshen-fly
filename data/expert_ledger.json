@@ -1,7 +1,7 @@
 {
   "version": "5.2",
   "name": "波神自主投注專家 AI v5.2 (8大模型·Grok實時查賽果＆傷停)",
-  "updatedAt": "2026-12-31T15:22:32+08:00",
+  "updatedAt": "2026-12-31T23:44:27+08:00",
   "initialBankroll": 10000.0,
   "cash": 10044.8,
   "strategy": {
@@ -83,7 +83,9 @@
       "profit": 0.0,
       "settledBy": null,
       "settledAt": null,
-      "reflection": null
+      "reflection": null,
+      "closingOdds": 1.85,
+      "clvPct": 0.0
     },
     {
       "betId": "EXP_1797750282_S",
