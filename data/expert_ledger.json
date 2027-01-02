@@ -1,14 +1,14 @@
 {
   "version": "5.2",
   "name": "波神自主投注專家 AI v5.2 (8大模型·Grok實時查賽果＆傷停)",
-  "updatedAt": "2027-01-02T02:31:23+08:00",
+  "updatedAt": "2027-01-02T08:09:10+08:00",
   "initialBankroll": 10000.0,
   "cash": 10414.8,
   "strategy": {
     "minEv": 2.2,
     "minProb": 38.0,
     "maxOdds": 3.8,
-    "kellyScale": 1.1,
+    "kellyScale": 1.15,
     "parlayMinEv": 3.8,
     "parlayMinHitProb": 22.0,
     "parlayScale": 1.0,
